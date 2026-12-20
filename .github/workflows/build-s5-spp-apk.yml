@@ -8,6 +8,10 @@ on:
       - '.github/workflows/build-s5-spp-apk.yml'
   workflow_dispatch:
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   build-s5-spp-apk:
     runs-on: ubuntu-latest
@@ -52,6 +56,14 @@ jobs:
             echo "Using repository secret keystore for consistent APK upgrades."
           elif [ -f s5-spp-android/app/debug.keystore ]; then
             echo "Using committed shared debug.keystore for consistent APK upgrades."
+            keytool -list -keystore s5-spp-android/app/debug.keystore -storepass android -alias androiddebugkey
+          elif [ -f s5-spp-android/app/debug.keystore.b64 ]; then
+            echo "Decoding committed debug.keystore.b64 for consistent APK upgrades..."
+            tr -d '[:space:]' < s5-spp-android/app/debug.keystore.b64 | base64 -d > s5-spp-android/app/debug.keystore
+            if [ ! -s s5-spp-android/app/debug.keystore ]; then
+              echo "ERROR: Decoded debug.keystore is empty." >&2
+              exit 1
+            fi
             keytool -list -keystore s5-spp-android/app/debug.keystore -storepass android -alias androiddebugkey
           else
             echo "::warning title=No persistent keystore found::s5-spp-android/app/debug.keystore is missing and ANDROID_KEYSTORE_BASE64 is not set. An ephemeral key will be generated, which prevents updating previously installed APKs."
