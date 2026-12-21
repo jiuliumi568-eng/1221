@@ -140,8 +140,11 @@ interface StakeoutPanelProps {
   onChangeStakeAutoAdvance?: (mode: 'next' | 'nearest' | 'off') => void;
   onlyUnstaked?: boolean;
   onChangeOnlyUnstaked?: (val: boolean) => void;
+  listPoints?: SurveyPoint[];
+  hiddenPointIds?: string[];
   hiddenPointCount?: number;
   onHidePoint?: (pointId: string) => void;
+  onUnhidePoint?: (pointId: string) => void;
   onOpenPointVisibility?: () => void;
   onShowTopNotice?: (text: string | null, tone?: 'ok' | 'warn' | 'error', durationMs?: number) => void;
 }
@@ -243,8 +246,11 @@ export const StakeoutPanel: React.FC<StakeoutPanelProps> = ({
   onChangeStakeAutoAdvance,
   onlyUnstaked: onlyUnstakedProp,
   onChangeOnlyUnstaked,
+  listPoints,
+  hiddenPointIds = [],
   hiddenPointCount = 0,
   onHidePoint,
+  onUnhidePoint,
   onOpenPointVisibility,
   onShowTopNotice,
 }) => {
@@ -449,10 +455,31 @@ export const StakeoutPanel: React.FC<StakeoutPanelProps> = ({
 
   const stakeTargets = effectiveOnlyUnstaked ? unstakedTargets : typeFilteredTargets;
 
+  const hiddenPointIdSet = useMemo(() => new Set(hiddenPointIds), [hiddenPointIds]);
+
+  const allListBaseTargets = useMemo(() => {
+    const src = listPoints ?? points;
+    return src.filter((p) => {
+      if (!Number.isFinite(p.x) || !Number.isFinite(p.y)) return false;
+      const isOccupiedStation =
+        p.name === station.stationName &&
+        Math.hypot(p.x - station.stationX, p.y - station.stationY) < 0.005;
+      return !isOccupiedStation;
+    });
+  }, [listPoints, points, station.stationName, station.stationX, station.stationY]);
+
+  const modalStakeTargets = useMemo(() => {
+    const byType =
+      typeFilter === 'stakeout'
+        ? allListBaseTargets.filter((p) => p.type === 'stakeout')
+        : allListBaseTargets;
+    return effectiveOnlyUnstaked ? byType.filter((p) => !p.staked) : byType;
+  }, [allListBaseTargets, typeFilter, effectiveOnlyUnstaked]);
+
   const filteredListTargets = useMemo(() => {
     const q = listSearchQuery.trim().toLowerCase();
-    if (rangeRadiusM == null && !q) return stakeTargets;
-    return stakeTargets.filter((p) => {
+    if (rangeRadiusM == null && !q) return modalStakeTargets;
+    return modalStakeTargets.filter((p) => {
       if (
         rangeRadiusM != null &&
         Math.hypot(p.x - station.stationX, p.y - station.stationY) > rangeRadiusM
@@ -469,7 +496,7 @@ export const StakeoutPanel: React.FC<StakeoutPanelProps> = ({
       }
       return true;
     });
-  }, [stakeTargets, rangeRadiusM, listSearchQuery, station.stationX, station.stationY]);
+  }, [modalStakeTargets, rangeRadiusM, listSearchQuery, station.stationX, station.stationY]);
 
   const routeSelectPoints = useMemo(() => {
     if (points.length <= 500) return points;
@@ -484,6 +511,10 @@ export const StakeoutPanel: React.FC<StakeoutPanelProps> = ({
   }, [points, activeRouteIds]);
 
   const historyTargets = useMemo(() => points.filter((p) => p.staked), [points]);
+  const historyListTargets = useMemo(
+    () => (listPoints ?? points).filter((p) => p.staked),
+    [listPoints, points]
+  );
 
   // Generate Alignment Station points along route
   const routeStations: GeneratedStationPoint[] = useMemo(() => {
@@ -1081,6 +1112,19 @@ export const StakeoutPanel: React.FC<StakeoutPanelProps> = ({
       );
 
     if (viewTab === 'map') {
+      const stationToTargetHd = Math.hypot(
+        target.x - station.stationX,
+        target.y - station.stationY
+      );
+      if (stationToTargetHd >= 0.001) {
+        segs.push({
+          from: {x: station.stationX, y: station.stationY},
+          to: {x: target.x, y: target.y},
+          dashed: false,
+          color: '#2563EB',
+          label: `器械 ${fmtDist(stationToTargetHd)}m`,
+        });
+      }
       if (prevStakedInfo && !matchesArbitrary(prevStakedInfo.point)) {
         segs.push({
           from: {x: prevStakedInfo.point.x, y: prevStakedInfo.point.y},
@@ -1133,6 +1177,8 @@ export const StakeoutPanel: React.FC<StakeoutPanelProps> = ({
   }, [
     target,
     viewTab,
+    station.stationX,
+    station.stationY,
     prevStakedInfo,
     mapNeighborItems,
     showAdjacentDist,
@@ -1429,7 +1475,7 @@ export const StakeoutPanel: React.FC<StakeoutPanelProps> = ({
             ? `未測設の点はありません（全 ${baseStakeTargets.length} 点完了）`
             : '測設可能な座標点がありません'}
         </div>
-        <div className="flex items-center justify-center gap-2">
+        <div className="flex flex-wrap items-center justify-center gap-2">
           {effectiveOnlyUnstaked && (
             <button
               type="button"
@@ -1437,6 +1483,16 @@ export const StakeoutPanel: React.FC<StakeoutPanelProps> = ({
               className="min-h-[44px] px-4 rounded-2xl bg-[#FACC15] hover:bg-[#EAB308] border-2 border-[#CA8A04] text-slate-950 text-xs font-extrabold shadow-xs"
             >
               すべて表示
+            </button>
+          )}
+          {onOpenPointVisibility && hiddenPointCount > 0 && (
+            <button
+              type="button"
+              onClick={onOpenPointVisibility}
+              className="min-h-[44px] px-4 rounded-2xl bg-amber-100 hover:bg-amber-200 border-2 border-[#CA8A04] text-amber-950 text-xs font-extrabold flex items-center gap-1.5 shadow-xs"
+            >
+              <Eye className="w-4 h-4 shrink-0" />
+              <span>表示点設定 ({hiddenPointCount})</span>
             </button>
           )}
           <button
@@ -2134,33 +2190,56 @@ export const StakeoutPanel: React.FC<StakeoutPanelProps> = ({
               ) : (
                 <>
                   {filteredListTargets.slice(0, listVisibleLimit).map((pt) => {
-                    const selected = pt.id === target.id;
+                    const isHidden = hiddenPointIdSet.has(pt.id);
+                    const selected = !isHidden && pt.id === target.id;
                     const distFromSt = Math.hypot(pt.x - station.stationX, pt.y - station.stationY);
                     const typeBadge = getPointTypeLabel(pt.type);
                     return (
                       <div
                         key={pt.id}
                         className={`w-full min-h-[56px] px-3 py-2 flex items-center justify-between gap-1.5 ${
-                          selected ? 'bg-[#FEF9C3]' : 'hover:bg-[#FEFCE8]'
+                          isHidden
+                            ? 'bg-slate-100/85'
+                            : selected
+                            ? 'bg-[#FEF9C3]'
+                            : 'hover:bg-[#FEFCE8]'
                         }`}
                       >
                         <button
                           type="button"
+                          disabled={isHidden}
                           onClick={() => {
+                            if (isHidden) return;
                             onSelectTarget(pt.id);
                             setViewTab('radar');
                           }}
-                          className="flex-1 min-w-0 py-0.5 text-left"
+                          className={`flex-1 min-w-0 py-0.5 text-left ${
+                            isHidden ? 'cursor-not-allowed opacity-65' : ''
+                          }`}
                         >
-                          <div className="flex items-center gap-1.5 text-sm font-mono font-extrabold text-slate-950 flex-wrap">
+                          <div
+                            className={`flex items-center gap-1.5 text-sm font-mono font-extrabold flex-wrap ${
+                              isHidden ? 'text-slate-400' : 'text-slate-950'
+                            }`}
+                          >
                             <span>{pt.name}</span>
-                            <span
-                              className={`px-1.5 py-0.5 rounded border text-[9.5px] font-sans font-extrabold ${typeBadge.cls}`}
-                            >
-                              {typeBadge.label}
-                            </span>
+                            {isHidden ? (
+                              <span className="px-1.5 py-0.5 rounded border border-slate-300 bg-slate-200 text-slate-500 text-[9.5px] font-sans font-extrabold">
+                                非表示
+                              </span>
+                            ) : (
+                              <span
+                                className={`px-1.5 py-0.5 rounded border text-[9.5px] font-sans font-extrabold ${typeBadge.cls}`}
+                              >
+                                {typeBadge.label}
+                              </span>
+                            )}
                             {pt.code && (
-                              <span className="font-sans text-[11px] font-normal text-slate-500">
+                              <span
+                                className={`font-sans text-[11px] font-normal ${
+                                  isHidden ? 'text-slate-400' : 'text-slate-500'
+                                }`}
+                              >
                                 {pt.code}
                               </span>
                             )}
@@ -2168,34 +2247,62 @@ export const StakeoutPanel: React.FC<StakeoutPanelProps> = ({
                               ({distFromSt.toFixed(1)}m)
                             </span>
                             {pt.staked && (
-                              <span className="px-1.5 py-0.5 rounded bg-emerald-50 border border-emerald-200 text-emerald-700 text-[10px] font-sans">
+                              <span
+                                className={`px-1.5 py-0.5 rounded border text-[10px] font-sans ${
+                                  isHidden
+                                    ? 'bg-slate-200 border-slate-300 text-slate-400'
+                                    : 'bg-emerald-50 border-emerald-200 text-emerald-700'
+                                }`}
+                              >
                                 済 {pt.stakedDeltaMm ?? 0}mm
                               </span>
                             )}
                           </div>
-                          <div className="text-[11px] font-mono text-slate-500 tabular-nums truncate">
+                          <div
+                            className={`text-[11px] font-mono tabular-nums truncate ${
+                              isHidden ? 'text-slate-400' : 'text-slate-500'
+                            }`}
+                          >
                             X {fmtCoord(pt.x)} · Y {fmtCoord(pt.y)}
                           </div>
                         </button>
                         <div className="flex items-center gap-1 shrink-0">
-                          {onHidePoint && (
-                            <button
-                              type="button"
-                              onClick={() => onHidePoint(pt.id)}
-                              title={`${pt.name} を非表示`}
-                              aria-label={`${pt.name} を非表示`}
-                              className="min-w-[34px] min-h-[36px] px-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 border border-slate-300 text-slate-600 flex items-center justify-center"
-                            >
-                              <EyeOff className="w-3.5 h-3.5" />
-                            </button>
-                          )}
+                          {isHidden
+                            ? onUnhidePoint && (
+                                <button
+                                  type="button"
+                                  onClick={() => onUnhidePoint(pt.id)}
+                                  title={`${pt.name} を再表示`}
+                                  aria-label={`${pt.name} を再表示`}
+                                  className="min-w-[34px] min-h-[36px] px-1.5 rounded-xl bg-white hover:bg-amber-50 border border-slate-300 text-slate-700 flex items-center justify-center"
+                                >
+                                  <Eye className="w-3.5 h-3.5" />
+                                </button>
+                              )
+                            : onHidePoint && (
+                                <button
+                                  type="button"
+                                  onClick={() => onHidePoint(pt.id)}
+                                  title={`${pt.name} を非表示`}
+                                  aria-label={`${pt.name} を非表示`}
+                                  className="min-w-[34px] min-h-[36px] px-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 border border-slate-300 text-slate-600 flex items-center justify-center"
+                                >
+                                  <EyeOff className="w-3.5 h-3.5" />
+                                </button>
+                              )}
                           <button
                             type="button"
+                            disabled={isHidden}
                             onClick={() => {
+                              if (isHidden) return;
                               onSelectTarget(pt.id);
                               setViewTab('radar');
                             }}
-                            className="min-h-[36px] px-3 rounded-xl bg-[#FACC15] border border-[#CA8A04] text-slate-950 text-xs font-extrabold flex items-center gap-1"
+                            className={`min-h-[36px] px-3 rounded-xl border text-xs font-extrabold flex items-center gap-1 ${
+                              isHidden
+                                ? 'bg-slate-200 border-slate-300 text-slate-400 cursor-not-allowed'
+                                : 'bg-[#FACC15] border-[#CA8A04] text-slate-950'
+                            }`}
                           >
                             <IconRadarGuide className="w-4 h-4 shrink-0" />
                             <span>誘導</span>
@@ -2417,6 +2524,7 @@ export const StakeoutPanel: React.FC<StakeoutPanelProps> = ({
               hidePointPopup={true}
               hideFloatingCadButton={true}
               hideStakeoutRemainingLabel={true}
+              hideSightAndPrismVectors={true}
               showPointLabels={showPointLabels}
               onTogglePointLabels={() => setShowPointLabels((v) => !v)}
               focusRequest={mapFocusRequest}
@@ -3257,7 +3365,7 @@ export const StakeoutPanel: React.FC<StakeoutPanelProps> = ({
             )}
             <div className="overflow-y-auto divide-y divide-slate-200">
               {(() => {
-                const src = pickerMode === 'all' ? stakeTargets : historyTargets;
+                const src = pickerMode === 'all' ? modalStakeTargets : historyListTargets;
                 if (src.length === 0) {
                   return (
                     <div className="p-6 text-center text-xs text-slate-500">
@@ -3268,54 +3376,95 @@ export const StakeoutPanel: React.FC<StakeoutPanelProps> = ({
                 return (
                   <>
                     {src.slice(0, pickerVisibleLimit).map((pt) => {
+                      const isHidden = hiddenPointIdSet.has(pt.id);
                       const typeBadge = getPointTypeLabel(pt.type);
                       return (
                         <div
                           key={pt.id}
-                          className="w-full min-h-[56px] px-3 py-2 hover:bg-[#FEF9C3] flex items-center justify-between gap-1.5"
+                          className={`w-full min-h-[56px] px-3 py-2 flex items-center justify-between gap-1.5 ${
+                            isHidden ? 'bg-slate-100/85' : 'hover:bg-[#FEF9C3]'
+                          }`}
                         >
                           <button
                             type="button"
+                            disabled={isHidden}
                             onClick={() => {
+                              if (isHidden) return;
                               onSelectTarget(pt.id);
                               setPickerMode(null);
                             }}
-                            className="flex-1 min-w-0 py-1 text-left"
+                            className={`flex-1 min-w-0 py-1 text-left ${
+                              isHidden ? 'cursor-not-allowed opacity-65' : ''
+                            }`}
                           >
-                            <div className="text-sm font-mono font-bold text-slate-900 flex items-center gap-1.5 flex-wrap">
+                            <div
+                              className={`text-sm font-mono font-bold flex items-center gap-1.5 flex-wrap ${
+                                isHidden ? 'text-slate-400' : 'text-slate-900'
+                              }`}
+                            >
                               <span>{pt.name}</span>
-                              <span
-                                className={`px-1.5 py-0.5 rounded border text-[9.5px] font-sans font-extrabold ${typeBadge.cls}`}
-                              >
-                                {typeBadge.label}
-                              </span>
+                              {isHidden ? (
+                                <span className="px-1.5 py-0.5 rounded border border-slate-300 bg-slate-200 text-slate-500 text-[9.5px] font-sans font-extrabold">
+                                  非表示
+                                </span>
+                              ) : (
+                                <span
+                                  className={`px-1.5 py-0.5 rounded border text-[9.5px] font-sans font-extrabold ${typeBadge.cls}`}
+                                >
+                                  {typeBadge.label}
+                                </span>
+                              )}
                               {pt.code && (
-                                <span className="font-sans text-xs font-normal text-slate-500">
+                                <span
+                                  className={`font-sans text-xs font-normal ${
+                                    isHidden ? 'text-slate-400' : 'text-slate-500'
+                                  }`}
+                                >
                                   {pt.code}
                                 </span>
                               )}
                             </div>
-                            <div className="text-[11px] font-mono text-slate-500 tabular-nums truncate">
+                            <div
+                              className={`text-[11px] font-mono tabular-nums truncate ${
+                                isHidden ? 'text-slate-400' : 'text-slate-500'
+                              }`}
+                            >
                               X {fmtCoord(pt.x)} · Y {fmtCoord(pt.y)}
                             </div>
                           </button>
                           <div className="flex items-center gap-1.5 shrink-0">
                             {pt.staked && (
-                              <span className="text-[11px] font-bold text-emerald-600 shrink-0">
+                              <span
+                                className={`text-[11px] font-bold shrink-0 ${
+                                  isHidden ? 'text-slate-400' : 'text-emerald-600'
+                                }`}
+                              >
                                 済 {pt.stakedDeltaMm ?? 0}mm
                               </span>
                             )}
-                            {onHidePoint && (
-                              <button
-                                type="button"
-                                onClick={() => onHidePoint(pt.id)}
-                                title={`${pt.name} を非表示`}
-                                aria-label={`${pt.name} を非表示`}
-                                className="min-w-[34px] min-h-[34px] px-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 border border-slate-300 text-slate-600 flex items-center justify-center"
-                              >
-                                <EyeOff className="w-3.5 h-3.5" />
-                              </button>
-                            )}
+                            {isHidden
+                              ? onUnhidePoint && (
+                                  <button
+                                    type="button"
+                                    onClick={() => onUnhidePoint(pt.id)}
+                                    title={`${pt.name} を再表示`}
+                                    aria-label={`${pt.name} を再表示`}
+                                    className="min-w-[34px] min-h-[34px] px-1.5 rounded-lg bg-white hover:bg-amber-50 border border-slate-300 text-slate-700 flex items-center justify-center"
+                                  >
+                                    <Eye className="w-3.5 h-3.5" />
+                                  </button>
+                                )
+                              : onHidePoint && (
+                                  <button
+                                    type="button"
+                                    onClick={() => onHidePoint(pt.id)}
+                                    title={`${pt.name} を非表示`}
+                                    aria-label={`${pt.name} を非表示`}
+                                    className="min-w-[34px] min-h-[34px] px-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 border border-slate-300 text-slate-600 flex items-center justify-center"
+                                  >
+                                    <EyeOff className="w-3.5 h-3.5" />
+                                  </button>
+                                )}
                           </div>
                         </div>
                       );

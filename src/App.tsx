@@ -652,12 +652,15 @@ export default function App() {
       }
       return false;
     };
+    const nonHiddenAll = getVisiblePoints(job.points, [], Boolean(job.showHashPoints));
     return {
       points: visiblePoints.filter((p) => !isCrossPt(p)),
+      allPoints: nonHiddenAll.filter((p) => !isCrossPt(p)),
       observations: job.observations.filter((o) => !excludedObsIds.has(o.id)),
     };
-  }, [visiblePoints, job.crossSections, job.observations, crossSectionSamples]);
+  }, [visiblePoints, job.points, job.showHashPoints, job.crossSections, job.observations, crossSectionSamples]);
   const stakeoutPoints = nonCrossData.points;
+  const stakeoutListPoints = nonCrossData.allPoints;
   const [pendingCrossSectionOverlap, setPendingCrossSectionOverlap] = useState<{
     stationSessionId?: string;
     stationName: string;
@@ -2330,7 +2333,21 @@ export default function App() {
         hiddenPointIds: Array.from(new Set([...(prev.hiddenPointIds ?? []), pointId])),
       }));
       playUiBeep(settings.sound);
-      showTopNotice(`「${targetPt.name}」を非表示にしました（表示点から再表示可）`, 'ok', 2200);
+      showTopNotice(`「${targetPt.name}」を非表示にしました（一覧でグレー表示・平面非表示）`, 'ok', 2200);
+    },
+    [job.points, settings.sound, showTopNotice, updateActiveJob]
+  );
+
+  const handleUnhideSinglePoint = useCallback(
+    (pointId: string) => {
+      const targetPt = job.points.find((p) => p.id === pointId);
+      if (!targetPt) return;
+      updateActiveJob((prev) => ({
+        ...prev,
+        hiddenPointIds: (prev.hiddenPointIds ?? []).filter((hid) => hid !== pointId),
+      }));
+      playUiBeep(settings.sound);
+      showTopNotice(`「${targetPt.name}」を再表示しました`, 'ok', 1800);
     },
     [job.points, settings.sound, showTopNotice, updateActiveJob]
   );
@@ -5821,8 +5838,11 @@ export default function App() {
             onChangeOnlyUnstaked={(val) =>
               setSettings((prev) => ({...prev, stakeOnlyUnstaked: val}))
             }
+            listPoints={stakeoutListPoints}
+            hiddenPointIds={job.hiddenPointIds ?? []}
             hiddenPointCount={hiddenPointCount}
             onHidePoint={handleHideSinglePoint}
+            onUnhidePoint={handleUnhideSinglePoint}
             onOpenPointVisibility={() => setPointVisibilityOpen(true)}
             onShowTopNotice={showTopNotice}
           />

@@ -441,6 +441,7 @@ interface SurveyPlanMapProps {
   onChangeStakeoutOrientMode?: (mode: 'mirror' | 'instrument') => void;
   onGpsPositionChange?: (pos: {x: number; y: number; accuracyM: number} | null) => void;
   hideStakeoutRemainingLabel?: boolean;
+  hideSightAndPrismVectors?: boolean;
   showElevation?: boolean;
   pointLabelMode?: 'name' | 'elevation';
   className?: string;
@@ -543,6 +544,7 @@ export const SurveyPlanMap: React.FC<SurveyPlanMapProps> = ({
   onChangeStakeoutOrientMode,
   onGpsPositionChange,
   hideStakeoutRemainingLabel = false,
+  hideSightAndPrismVectors = false,
   showElevation = false,
   pointLabelMode = 'name',
   className = '',
@@ -2420,8 +2422,8 @@ export const SurveyPlanMap: React.FC<SurveyPlanMapProps> = ({
           url,
           sx: sNW.sx,
           sy: sNW.sy,
-          w: Math.max(1, sSE.sx - sNW.sx + 0.8),
-          h: Math.max(1, sSE.sy - sNW.sy + 0.8),
+          w: Math.max(1, sSE.sx - sNW.sx + 1),
+          h: Math.max(1, sSE.sy - sNW.sy + 1),
         });
       }
     }
@@ -2594,6 +2596,7 @@ export const SurveyPlanMap: React.FC<SurveyPlanMapProps> = ({
       return {
         rasterTiles: [] as Array<{
           key: string;
+          layerId: string;
           url: string;
           sx: number;
           sy: number;
@@ -2631,6 +2634,7 @@ export const SurveyPlanMap: React.FC<SurveyPlanMapProps> = ({
 
     const rasterTiles: Array<{
       key: string;
+      layerId: string;
       url: string;
       sx: number;
       sy: number;
@@ -2693,11 +2697,12 @@ export const SurveyPlanMap: React.FC<SurveyPlanMapProps> = ({
                 };
                 rasterTiles.push({
                   key: `pm_${layer.id}_${z}_${tx}_${ty}`,
+                  layerId: layer.id,
                   url: cachedUrl,
                   sx: sNW.sx,
                   sy: sNW.sy,
-                  w: Math.max(1, sSE.sx - sNW.sx + 0.8),
-                  h: Math.max(1, sSE.sy - sNW.sy + 0.8),
+                  w: Math.max(1, sSE.sx - sNW.sx + 1),
+                  h: Math.max(1, sSE.sy - sNW.sy + 1),
                   opacity: layer.opacity,
                 });
               }
@@ -3364,7 +3369,7 @@ export const SurveyPlanMap: React.FC<SurveyPlanMapProps> = ({
         }
       >
         {backgroundTiles.length > 0 && (
-          <g data-tile-rev={tileCacheTick}>
+          <g data-tile-rev={tileCacheTick} opacity={isPhoto ? 0.9 : 0.85}>
             {backgroundTiles.map((tile) => {
               const resolvedHref =
                 getSyncCachedTileSrc(tile.key) ?? (isOnline ? tile.url : null);
@@ -3377,7 +3382,6 @@ export const SurveyPlanMap: React.FC<SurveyPlanMapProps> = ({
                   y={tile.sy}
                   width={tile.w}
                   height={tile.h}
-                  opacity={isPhoto ? 0.9 : 0.85}
                   preserveAspectRatio="none"
                 />
               );
@@ -3385,22 +3389,35 @@ export const SurveyPlanMap: React.FC<SurveyPlanMapProps> = ({
           </g>
         )}
 
-        {pmtilesRenderData.rasterTiles.length > 0 && (
-          <g>
-            {pmtilesRenderData.rasterTiles.map((tile) => (
-              <image
-                key={tile.key}
-                href={tile.url}
-                x={tile.sx}
-                y={tile.sy}
-                width={tile.w}
-                height={tile.h}
-                opacity={tile.opacity}
-                preserveAspectRatio="none"
-              />
-            ))}
-          </g>
-        )}
+        {pmtilesRenderData.rasterTiles.length > 0 && (() => {
+          const grouped = new Map<
+            string,
+            {opacity: number; tiles: typeof pmtilesRenderData.rasterTiles}
+          >();
+          for (const tile of pmtilesRenderData.rasterTiles) {
+            const existing = grouped.get(tile.layerId);
+            if (existing) {
+              existing.tiles.push(tile);
+            } else {
+              grouped.set(tile.layerId, {opacity: tile.opacity, tiles: [tile]});
+            }
+          }
+          return Array.from(grouped.entries()).map(([layerId, group]) => (
+            <g key={`pm_grp_${layerId}`} opacity={group.opacity}>
+              {group.tiles.map((tile) => (
+                <image
+                  key={tile.key}
+                  href={tile.url}
+                  x={tile.sx}
+                  y={tile.sy}
+                  width={tile.w}
+                  height={tile.h}
+                  preserveAspectRatio="none"
+                />
+              ))}
+            </g>
+          ));
+        })()}
 
         {mapOverlay && mapOverlay.visible && ovScr && (
           <image
@@ -6509,7 +6526,7 @@ export const SurveyPlanMap: React.FC<SurveyPlanMapProps> = ({
           {/* Memoized GIS Vector Layers & PMTiles MVT Vectors */}
           {memoGisVectorsLayer}
 
-          {!planeTableOnly && !gisKnownPointMode && (
+          {!planeTableOnly && !gisKnownPointMode && !hideSightAndPrismVectors && (
             <line
               x1={stationScreen.sx}
               y1={stationScreen.sy}
@@ -6580,7 +6597,7 @@ export const SurveyPlanMap: React.FC<SurveyPlanMapProps> = ({
                 );
               })}
 
-              {curPrismWorld && curPrismScreen && (() => {
+              {!hideSightAndPrismVectors && curPrismWorld && curPrismScreen && (() => {
                 const remDist = Math.hypot(
                   stakeTargetPt.x - curPrismWorld.x,
                   stakeTargetPt.y - curPrismWorld.y
