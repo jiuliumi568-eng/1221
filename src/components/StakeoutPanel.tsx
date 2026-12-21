@@ -703,10 +703,12 @@ export const StakeoutPanel: React.FC<StakeoutPanelProps> = ({
       telemetry.edmMode !== 'DR' &&
       telemetry.trackingMode !== 'MANUAL'
   );
-  // After single 観測, freeze VA/SD at the observed shot, while HA (Left/Right) tracks
-  // live TS orientation during 連続, before first shot, or whenever the prism is caught.
-  const trackLiveHa = isContinuous || useLiveSdValues || isPrismCaught;
-  const effectiveHaRad = trackLiveHa || !activeStakeShot ? telemetry.haRad : activeStakeShot.haRad;
+  // Always track live TS horizontal angle (haRad/face) so left/right distance updates
+  // when the prism is caught OR when the instrument is moved manually.
+  // Observed distance (sd/vaRad) updates continuously only during 連続測距 / active measuring,
+  // and stays frozen at activeStakeShot after a normal single-shot precision observation
+  // (where autolock is released so the TS stops at that position).
+  const effectiveHaRad = telemetry.haRad;
   const effectiveVaRad = useLiveSdValues
     ? telemetry.vaRad
     : activeStakeShot
@@ -722,13 +724,7 @@ export const StakeoutPanel: React.FC<StakeoutPanelProps> = ({
     : activeStakeShot
     ? activeStakeShot.ppm
     : telemetry.ppm;
-  const effectiveFace = trackLiveHa
-    ? telemetry.face
-    : useLiveSdValues
-    ? telemetry.face
-    : activeStakeShot
-    ? activeStakeShot.face
-    : telemetry.face;
+  const effectiveFace = telemetry.face;
 
   const currentPos = calcPointFromPolar({
     stationX: station.stationX,
@@ -2172,7 +2168,7 @@ export const StakeoutPanel: React.FC<StakeoutPanelProps> = ({
               </div>
             )}
 
-            <div className="rounded-2xl bg-white border-2 border-amber-200 divide-y divide-amber-100 overflow-hidden shadow-xs">
+            <div className="w-full max-w-full rounded-2xl bg-white border-2 border-amber-200 divide-y divide-amber-100 overflow-hidden shadow-xs">
               {filteredListTargets.length === 0 ? (
                 <div className="p-6 text-center text-xs text-slate-500 space-y-2">
                   <div>該当する測設点はありません</div>
@@ -2200,7 +2196,7 @@ export const StakeoutPanel: React.FC<StakeoutPanelProps> = ({
                     return (
                       <div
                         key={pt.id}
-                        className={`w-full min-h-[56px] px-3 py-2 flex items-center justify-between gap-1.5 ${
+                        className={`w-full max-w-full box-border overflow-hidden min-h-[56px] px-2.5 py-2 flex items-center justify-between gap-1.5 ${
                           isHidden
                             ? 'bg-slate-100/85'
                             : selected
@@ -2216,42 +2212,46 @@ export const StakeoutPanel: React.FC<StakeoutPanelProps> = ({
                             onSelectTarget(pt.id);
                             setViewTab('radar');
                           }}
-                          className={`flex-1 min-w-0 py-0.5 text-left ${
+                          className={`flex-1 min-w-0 overflow-hidden py-0.5 text-left ${
                             isHidden ? 'cursor-not-allowed opacity-65' : ''
                           }`}
                         >
                           <div
-                            className={`flex items-center gap-1.5 text-sm font-mono font-extrabold flex-wrap ${
+                            className={`flex items-center gap-1 text-sm font-mono font-extrabold flex-wrap min-w-0 ${
                               isHidden ? 'text-slate-400' : 'text-slate-950'
                             }`}
                           >
-                            <span>{pt.name}</span>
+                            <span className="truncate max-w-full">{pt.name}</span>
                             {isHidden ? (
-                              <span className="px-1.5 py-0.5 rounded border border-slate-300 bg-slate-200 text-slate-500 text-[9.5px] font-sans font-extrabold">
+                              <span className="px-1 py-0.5 rounded border border-slate-300 bg-slate-200 text-slate-500 text-[9px] font-sans font-extrabold shrink-0">
                                 非表示
                               </span>
                             ) : (
                               <span
-                                className={`px-1.5 py-0.5 rounded border text-[9.5px] font-sans font-extrabold ${typeBadge.cls}`}
+                                className={`px-1 py-0.5 rounded border text-[9px] font-sans font-extrabold shrink-0 ${typeBadge.cls}`}
                               >
                                 {typeBadge.label}
                               </span>
                             )}
                             {pt.code && (
                               <span
-                                className={`font-sans text-[11px] font-normal ${
-                                  isHidden ? 'text-slate-400' : 'text-slate-500'
+                                className={`font-sans text-[11px] font-medium truncate ${
+                                  isHidden ? 'text-slate-400' : 'text-slate-900'
                                 }`}
                               >
                                 {pt.code}
                               </span>
                             )}
-                            <span className="text-[10.5px] font-mono text-slate-400">
+                            <span
+                              className={`text-[10.5px] font-mono shrink-0 ${
+                                isHidden ? 'text-slate-400' : 'text-slate-900'
+                              }`}
+                            >
                               ({distFromSt.toFixed(1)}m)
                             </span>
                             {pt.staked && (
                               <span
-                                className={`px-1.5 py-0.5 rounded border text-[10px] font-sans ${
+                                className={`px-1 py-0.5 rounded border text-[10px] font-sans shrink-0 ${
                                   isHidden
                                     ? 'bg-slate-200 border-slate-300 text-slate-400'
                                     : 'bg-emerald-50 border-emerald-200 text-emerald-700'
@@ -2263,7 +2263,7 @@ export const StakeoutPanel: React.FC<StakeoutPanelProps> = ({
                           </div>
                           <div
                             className={`text-[11px] font-mono tabular-nums truncate ${
-                              isHidden ? 'text-slate-400' : 'text-slate-500'
+                              isHidden ? 'text-slate-400' : 'text-slate-900'
                             }`}
                           >
                             X {fmtCoord(pt.x)} · Y {fmtCoord(pt.y)}
@@ -2277,9 +2277,9 @@ export const StakeoutPanel: React.FC<StakeoutPanelProps> = ({
                                   onClick={() => onUnhidePoint(pt.id)}
                                   title={`${pt.name} を再表示`}
                                   aria-label={`${pt.name} を再表示`}
-                                  className="min-w-[34px] min-h-[36px] px-1.5 rounded-xl bg-white hover:bg-amber-50 border border-slate-300 text-slate-700 flex items-center justify-center"
+                                  className="w-[32px] h-[34px] shrink-0 rounded-xl bg-white hover:bg-amber-50 border border-slate-300 text-slate-700 flex items-center justify-center"
                                 >
-                                  <Eye className="w-3.5 h-3.5" />
+                                  <Eye className="w-3.5 h-3.5 shrink-0" />
                                 </button>
                               )
                             : onHidePoint && (
@@ -2288,9 +2288,9 @@ export const StakeoutPanel: React.FC<StakeoutPanelProps> = ({
                                   onClick={() => onHidePoint(pt.id)}
                                   title={`${pt.name} を非表示`}
                                   aria-label={`${pt.name} を非表示`}
-                                  className="min-w-[34px] min-h-[36px] px-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 border border-slate-300 text-slate-600 flex items-center justify-center"
+                                  className="w-[32px] h-[34px] shrink-0 rounded-xl bg-slate-50/60 hover:bg-slate-100 border border-slate-200/80 text-slate-400 hover:text-slate-600 flex items-center justify-center"
                                 >
-                                  <EyeOff className="w-3.5 h-3.5" />
+                                  <EyeOff className="w-3.5 h-3.5 shrink-0" />
                                 </button>
                               )}
                           <button
@@ -2301,7 +2301,7 @@ export const StakeoutPanel: React.FC<StakeoutPanelProps> = ({
                               onSelectTarget(pt.id);
                               setViewTab('radar');
                             }}
-                            className={`min-h-[36px] px-3 rounded-xl border text-xs font-extrabold flex items-center gap-1 ${
+                            className={`min-h-[34px] px-2.5 shrink-0 whitespace-nowrap rounded-xl border text-xs font-extrabold flex items-center gap-1 ${
                               isHidden
                                 ? 'bg-slate-200 border-slate-300 text-slate-400 cursor-not-allowed'
                                 : 'bg-[#FACC15] border-[#CA8A04] text-slate-950'
@@ -2712,25 +2712,15 @@ export const StakeoutPanel: React.FC<StakeoutPanelProps> = ({
                 <div className="flex items-center justify-between border-b border-amber-100 pb-2.5">
                   <div className="flex items-center gap-2 font-extrabold text-sm text-slate-950">
                     <IconDirArrowColor dir={dispRightEff >= 0 ? 'right' : 'left'} className="w-7 h-7 shrink-0" />
-                    <span>
-                      {!hasValidSd
-                        ? dispRightEff >= 0
-                          ? '右旋回へ'
-                          : '左旋回へ'
-                        : dispRightEff >= 0
-                        ? '右へ'
-                        : '左へ'}
-                    </span>
+                    <span>{dispRightEff >= 0 ? '右へ' : '左へ'}</span>
                   </div>
                   <div className="text-right">
                     <span className="font-mono text-2xl font-extrabold tabular-nums text-slate-950 block leading-tight">
-                      {!hasValidSd
-                        ? formatDMS(Math.abs(guidance.dHaRad))
-                        : `${fmtDist(Math.abs(dispRightEff))} m`}
+                      {`${fmtDist(Math.abs(dispRightEff))} m`}
                     </span>
                     {!hasValidSd && (
                       <span className="font-mono text-[11px] font-bold text-amber-700">
-                        未測距 (水平角差)
+                        未測距 · 角差 {formatDMS(Math.abs(guidance.dHaRad))}
                       </span>
                     )}
                   </div>
@@ -2800,7 +2790,7 @@ export const StakeoutPanel: React.FC<StakeoutPanelProps> = ({
             <span className="truncate">
               {isContinuous
                 ? `TRK連続測距中 (${selectedPrism.kind === 'nonprism' || selectedPrism.isNonPrism ? 'ノンプリ' : isPrismCaught ? 'プリズム捕捉中' : telemetry.trackingMode === 'AUTOLOCK' ? '自動追尾' : 'プリズム'})`
-                : 'プリズム捕捉中（向きに応じて左右を自動更新）'}
+                : 'プリズム捕捉中（自動追尾ロック）'}
             </span>
           </div>
           <span
@@ -2876,8 +2866,15 @@ export const StakeoutPanel: React.FC<StakeoutPanelProps> = ({
                 const meas = await onMeasureSingle();
                 if (continuousActiveRef.current) return;
                 if (recordStakeSnapshot(meas, true)) {
-                  // Keep prism lock/autolock active after single-shot observation so
-                  // L/R guidance tracks the caught prism orientation live.
+                  // Release auto-tracking after normal precision single-shot observation
+                  // so the TS stops right at the measured position.
+                  if (
+                    meas.edmMode !== 'DR' &&
+                    meas.edmMode !== 'TRK' &&
+                    (meas.trackingMode !== 'MANUAL' || meas.prismLocked)
+                  ) {
+                    void onReleaseTracking?.({silent: true});
+                  }
                 } else {
                   const err = meas.lastMeasureError || '有効な距離を取得できませんでした';
                   if (err.includes('停止')) {
@@ -3377,7 +3374,7 @@ export const StakeoutPanel: React.FC<StakeoutPanelProps> = ({
                 )}
               </div>
             )}
-            <div className="overflow-y-auto divide-y divide-slate-200">
+            <div className="overflow-y-auto overflow-x-hidden divide-y divide-slate-200 w-full max-w-full">
               {(() => {
                 const src = pickerMode === 'all' ? modalStakeTargets : historyListTargets;
                 if (src.length === 0) {
@@ -3395,7 +3392,7 @@ export const StakeoutPanel: React.FC<StakeoutPanelProps> = ({
                       return (
                         <div
                           key={pt.id}
-                          className={`w-full min-h-[56px] px-3 py-2 flex items-center justify-between gap-1.5 ${
+                          className={`w-full max-w-full box-border overflow-hidden min-h-[56px] px-2.5 py-2 flex items-center justify-between gap-1.5 ${
                             isHidden ? 'bg-slate-100/85' : 'hover:bg-[#FEF9C3]'
                           }`}
                         >
@@ -3407,31 +3404,31 @@ export const StakeoutPanel: React.FC<StakeoutPanelProps> = ({
                               onSelectTarget(pt.id);
                               setPickerMode(null);
                             }}
-                            className={`flex-1 min-w-0 py-1 text-left ${
+                            className={`flex-1 min-w-0 overflow-hidden py-1 text-left ${
                               isHidden ? 'cursor-not-allowed opacity-65' : ''
                             }`}
                           >
                             <div
-                              className={`text-sm font-mono font-bold flex items-center gap-1.5 flex-wrap ${
-                                isHidden ? 'text-slate-400' : 'text-slate-900'
+                              className={`text-sm font-mono font-bold flex items-center gap-1 flex-wrap min-w-0 ${
+                                isHidden ? 'text-slate-400' : 'text-slate-950'
                               }`}
                             >
-                              <span>{pt.name}</span>
+                              <span className="truncate max-w-full">{pt.name}</span>
                               {isHidden ? (
-                                <span className="px-1.5 py-0.5 rounded border border-slate-300 bg-slate-200 text-slate-500 text-[9.5px] font-sans font-extrabold">
+                                <span className="px-1 py-0.5 rounded border border-slate-300 bg-slate-200 text-slate-500 text-[9px] font-sans font-extrabold shrink-0">
                                   非表示
                                 </span>
                               ) : (
                                 <span
-                                  className={`px-1.5 py-0.5 rounded border text-[9.5px] font-sans font-extrabold ${typeBadge.cls}`}
+                                  className={`px-1 py-0.5 rounded border text-[9px] font-sans font-extrabold shrink-0 ${typeBadge.cls}`}
                                 >
                                   {typeBadge.label}
                                 </span>
                               )}
                               {pt.code && (
                                 <span
-                                  className={`font-sans text-xs font-normal ${
-                                    isHidden ? 'text-slate-400' : 'text-slate-500'
+                                  className={`font-sans text-xs font-medium truncate ${
+                                    isHidden ? 'text-slate-400' : 'text-slate-900'
                                   }`}
                                 >
                                   {pt.code}
@@ -3440,7 +3437,7 @@ export const StakeoutPanel: React.FC<StakeoutPanelProps> = ({
                             </div>
                             <div
                               className={`text-[11px] font-mono tabular-nums truncate ${
-                                isHidden ? 'text-slate-400' : 'text-slate-500'
+                                isHidden ? 'text-slate-400' : 'text-slate-900'
                               }`}
                             >
                               X {fmtCoord(pt.x)} · Y {fmtCoord(pt.y)}
@@ -3463,9 +3460,9 @@ export const StakeoutPanel: React.FC<StakeoutPanelProps> = ({
                                     onClick={() => onUnhidePoint(pt.id)}
                                     title={`${pt.name} を再表示`}
                                     aria-label={`${pt.name} を再表示`}
-                                    className="min-w-[34px] min-h-[34px] px-1.5 rounded-lg bg-white hover:bg-amber-50 border border-slate-300 text-slate-700 flex items-center justify-center"
+                                    className="w-[32px] h-[34px] shrink-0 rounded-lg bg-white hover:bg-amber-50 border border-slate-300 text-slate-700 flex items-center justify-center"
                                   >
-                                    <Eye className="w-3.5 h-3.5" />
+                                    <Eye className="w-3.5 h-3.5 shrink-0" />
                                   </button>
                                 )
                               : onHidePoint && (
@@ -3474,9 +3471,9 @@ export const StakeoutPanel: React.FC<StakeoutPanelProps> = ({
                                     onClick={() => onHidePoint(pt.id)}
                                     title={`${pt.name} を非表示`}
                                     aria-label={`${pt.name} を非表示`}
-                                    className="min-w-[34px] min-h-[34px] px-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 border border-slate-300 text-slate-600 flex items-center justify-center"
+                                    className="w-[32px] h-[34px] shrink-0 rounded-lg bg-slate-50/60 hover:bg-slate-100 border border-slate-200/80 text-slate-400 hover:text-slate-600 flex items-center justify-center"
                                   >
-                                    <EyeOff className="w-3.5 h-3.5" />
+                                    <EyeOff className="w-3.5 h-3.5 shrink-0" />
                                   </button>
                                 )}
                           </div>

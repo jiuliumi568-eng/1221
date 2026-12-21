@@ -434,12 +434,19 @@ class FtConnectTransport(
         val keys = listOf(
             "auto_lock_state",
             "lock_state",
+            "lock_status",
             "prism_lock",
             "prism_lock_state",
+            "prism_lock_status",
             "prism_locked",
             "autolock_state",
+            "autolock_status",
+            "is_autolocked",
             "tracking_lock_state",
+            "tracking_status",
             "target_lock_state",
+            "target_lock_status",
+            "homing_state",
             "is_prism_locked",
             "is_locked",
             "locked"
@@ -460,6 +467,30 @@ class FtConnectTransport(
                 }
                 return parsed
             }
+        }
+        // Fallback scan for any FTConnect vendor-specific lock status key (excluding mode/result/setting keys)
+        for (key in data.keySet().orEmpty()) {
+            val lower = key.lowercase()
+            if (lower.contains("mode") || lower.contains("result") || lower.contains("setting")) continue
+            val isLockKey =
+                lower.contains("lock_state") ||
+                    lower.contains("lock_status") ||
+                    lower.contains("prism_lock") ||
+                    lower.contains("autolock")
+            if (!isLockKey) continue
+            @Suppress("DEPRECATION")
+            val raw = data.get(key) ?: continue
+            if (isInProgressStateString(raw)) return null
+            if (raw is Number && raw.toInt() < 0) return null
+            val parsed = readBooleanCompat(data, key)
+            val rawDesc = "$key=${raw}(${raw.javaClass.simpleName})->$parsed"
+            if (rawDesc != lastLoggedAutoLockRaw) {
+                lastLoggedAutoLockRaw = rawDesc
+                emitJsonEvent("ft_log") {
+                    put("message", "IPC AUTO_LOCK_STATE(scan) $rawDesc")
+                }
+            }
+            return parsed
         }
         return null
     }
@@ -665,23 +696,33 @@ class FtConnectTransport(
 
             MSG_OBSERVE_RESPONSE -> {
                 if (data == null) return
-                val locked = readAutoLockState(data)
+                val ha = readDoubleCompat(data, "observe_angle_h")
+                val va = readDoubleCompat(data, "observe_angle_v")
+                val sd = readSlantDistanceCompat(data)
+                val err = data.getString("error_message")
+                val hasValidSd = sd.isFinite() && sd > 0.001
+                val locked = readAutoLockState(data) ?: if (
+                    hasValidSd &&
+                    err.isNullOrEmpty() &&
+                    cachedTargetType != 1 &&
+                    cachedTargetLockMode != 0
+                ) {
+                    true
+                } else {
+                    null
+                }
                 if (locked != null) {
                     lastKnownPrismLocked = locked
                 }
                 emitJsonEvent("observe") {
-                    val ha = readDoubleCompat(data, "observe_angle_h")
-                    val va = readDoubleCompat(data, "observe_angle_v")
-                    val sd = readSlantDistanceCompat(data)
                     val anglesValid = isValidFtAnglePair(ha, va)
                     if (anglesValid && ha.isFinite()) put("haRad", ha)
                     if (anglesValid && isValidFtVa(va)) put("vaRad", va)
-                    if (sd.isFinite() && sd > 0.001) put("sd", sd)
+                    if (hasValidSd) put("sd", sd)
                     if (locked != null) {
                         put("prismLocked", locked)
                     }
                     readBatteryPctCompat(data)?.let { put("batteryPct", it) }
-                    val err = data.getString("error_message")
                     if (!err.isNullOrEmpty()) put("error", err)
                     appendExtraTiltAndErrorFields(this, arg1, arg2, data)
                 }

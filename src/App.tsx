@@ -1627,7 +1627,7 @@ export default function App() {
       }
       const prismCaughtRaw = Boolean(!prev.prismLocked && lockedNow && t.s5Verified);
       const longEnoughUnlock =
-        prismUnlockedAtRef.current === 0 || now - prismUnlockedAtRef.current >= 2500;
+        prismUnlockedAtRef.current === 0 || now - prismUnlockedAtRef.current >= 1200;
       const prismCaught = prismCaughtRaw && longEnoughUnlock;
       if (prismCaught) {
         triggerPrismLockFeedback(curSound, 'プリズムをキャッチしました');
@@ -3575,6 +3575,15 @@ export default function App() {
           playErrorBeep(settings.sound);
         } else {
           triggerObserveFeedback(settings.sound, params.pointName);
+        }
+        // Release auto-tracking after normal precision single-shot observation so TS stops at the measured point
+        if (
+          !isStakeTrkContinuousRef.current &&
+          meas1.edmMode !== 'DR' &&
+          meas1.edmMode !== 'TRK' &&
+          (meas1.trackingMode !== 'MANUAL' || meas1.prismLocked)
+        ) {
+          void driver.releaseAutoTracking();
         }
         return newObs;
       } finally {

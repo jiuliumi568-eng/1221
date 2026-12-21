@@ -3783,6 +3783,7 @@ export class TrimbleS5Driver {
     this.continuousTrkLastSearchAt = 0;
     const isNonPrism = this.telemetry.edmMode === 'DR';
     if (!isNonPrism) {
+      this.manualUnlockGraceUntil = 0;
       if (this.telemetry.edmMode !== 'TRK') {
         this.preTrkEdmMode = this.telemetry.edmMode;
       }
@@ -4931,6 +4932,7 @@ export class TrimbleS5Driver {
     }
     const myToken = ++this.searchToken;
     const isAborted = () => myToken <= this.searchAbortedToken || myToken !== this.searchToken;
+    this.manualUnlockGraceUntil = 0;
     this.telemetry.isSearching = true;
     this.telemetry.lastWarning = undefined;
     this.emitTelemetry();

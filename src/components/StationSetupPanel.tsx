@@ -2392,24 +2392,24 @@ export const StationSetupPanel: React.FC<StationSetupPanelProps> = ({
                           }
                           setCoordPickerTarget(null);
                         }}
-                        className={`flex-1 min-w-0 py-1 text-left ${isSameAsStation ? 'cursor-not-allowed' : ''}`}
+                        className={`flex-1 min-w-0 overflow-hidden py-1 text-left ${isSameAsStation ? 'cursor-not-allowed' : ''}`}
                       >
-                        <div className="flex items-center gap-1.5 flex-wrap">
-                          <span className="font-mono font-bold text-sm text-slate-900">
+                        <div className="flex items-center gap-1.5 flex-wrap min-w-0">
+                          <span className="font-mono font-bold text-sm text-slate-950 truncate max-w-full">
                             {pt.name}
                           </span>
                           {isPrevStation && (
-                            <span className="px-1.5 py-0.5 rounded bg-violet-600 text-white text-[10px] font-extrabold leading-none">
+                            <span className="px-1.5 py-0.5 rounded bg-violet-600 text-white text-[10px] font-extrabold leading-none shrink-0">
                               前回器械点
                             </span>
                           )}
                           {isSameAsStation && (
-                            <span className="px-1.5 py-0.5 rounded bg-amber-200 text-amber-950 text-[10px] font-extrabold leading-none">
+                            <span className="px-1.5 py-0.5 rounded bg-amber-200 text-amber-950 text-[10px] font-extrabold leading-none shrink-0">
                               器械点
                             </span>
                           )}
                         </div>
-                        <div className="font-mono text-[11px] text-slate-500">
+                        <div className="font-mono text-[11px] text-slate-900 truncate">
                           X {fmtCoord(pt.x)} · Y {fmtCoord(pt.y)}
                         </div>
                       </button>
@@ -2425,9 +2425,9 @@ export const StationSetupPanel: React.FC<StationSetupPanelProps> = ({
                             onClick={() => onHidePoint(pt.id)}
                             title={`${pt.name} を非表示`}
                             aria-label={`${pt.name} を非表示`}
-                            className="min-w-[32px] min-h-[32px] px-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 border border-slate-300 text-slate-600 flex items-center justify-center"
+                            className="w-[32px] h-[32px] shrink-0 rounded-lg bg-slate-50/60 hover:bg-slate-100 border border-slate-200/80 text-slate-400 hover:text-slate-600 flex items-center justify-center"
                           >
-                            <EyeOff className="w-3.5 h-3.5" />
+                            <EyeOff className="w-3.5 h-3.5 shrink-0" />
                           </button>
                         )}
                       </div>

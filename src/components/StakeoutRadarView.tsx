@@ -662,8 +662,8 @@ export const StakeoutRadarView: React.FC<StakeoutRadarViewProps> = ({
                     ? angleAligned
                       ? '✓ 方向OK (未測距)'
                       : moveRightM >= 0
-                      ? '右旋回 ➡'
-                      : '⬅ 左旋回'
+                      ? '右へ ➡ (未測距)'
+                      : '⬅ 左へ (未測距)'
                     : lrZero
                     ? '✓ 左右OK'
                     : moveRightM >= 0
@@ -671,11 +671,11 @@ export const StakeoutRadarView: React.FC<StakeoutRadarViewProps> = ({
                     : '⬅ 左へ'}
                 </div>
                 <div className="font-mono text-2xl font-black tabular-nums leading-tight">
-                  {!hasDistanceMeas ? idleAngleDiffText : `${fmtDist(Math.abs(moveRightM))} m`}
+                  {`${fmtDist(Math.abs(moveRightM))} m`}
                 </div>
                 {!hasDistanceMeas && (
                   <div className="font-mono text-[10.5px] font-bold opacity-85 mt-0.5">
-                    未測距 (水平角差)
+                    角差 {idleAngleDiffText}
                   </div>
                 )}
               </div>
@@ -716,8 +716,8 @@ export const StakeoutRadarView: React.FC<StakeoutRadarViewProps> = ({
                   ? angleAligned
                     ? '✓ 方向OK (未測距)'
                     : moveRightM >= 0
-                    ? '右旋回 ➡ (未測距)'
-                    : '⬅ 左旋回 (未測距)'
+                    ? '右へ ➡ (未測距)'
+                    : '⬅ 左へ (未測距)'
                   : lrZero
                   ? '✓ 左右OK'
                   : moveRightM >= 0
@@ -725,8 +725,13 @@ export const StakeoutRadarView: React.FC<StakeoutRadarViewProps> = ({
                   : '⬅ 左へ'}
               </div>
               <div className="font-mono text-[19px] font-black tabular-nums leading-tight">
-                {!hasDistanceMeas ? idleAngleDiffText : `${fmtDist(Math.abs(moveRightM))} m`}
+                {`${fmtDist(Math.abs(moveRightM))} m`}
               </div>
+              {!hasDistanceMeas && (
+                <div className="font-mono text-[9.5px] font-bold opacity-80 leading-none mt-0.5">
+                  角差 {idleAngleDiffText}
+                </div>
+              )}
             </div>
 
             <div

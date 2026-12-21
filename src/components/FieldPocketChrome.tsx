@@ -1842,7 +1842,12 @@ export const FieldPocketHardwareBar: React.FC<FieldPocketHardwareBarProps> = ({
                       : 'bg-slate-100 text-slate-900'
                   }`}
                 >
-                  <div className="flex-1 min-w-0 flex items-center justify-center">
+                  <div className="flex-1 min-w-0 flex items-center justify-center gap-1.5">
+                    {isLocked && !telemetry.isSearching && (
+                      <span className="px-1.5 py-0.5 rounded bg-emerald-600 text-white text-[9px] font-black shrink-0 leading-none">
+                        キャッチ中
+                      </span>
+                    )}
                     {telemetry.isMeasuring ? (
                       <span className="text-amber-950 truncate">測距中...（右下の「中止」で中断可）</span>
                     ) : telemetry.lastWarning ? (
@@ -1856,9 +1861,9 @@ export const FieldPocketHardwareBar: React.FC<FieldPocketHardwareBarProps> = ({
                     ) : telemetry.isSearching ? (
                       <span className="text-red-900 truncate">プリズム探索中...（中央タップで中止）</span>
                     ) : justCaughtPrism ? (
-                      <span className="truncate">★ プリズムをキャッチしました！（自動追尾ロック中）</span>
+                      <span className="truncate">★ プリズムをキャッチしました！</span>
                     ) : isLocked ? (
-                      <span className="text-emerald-950 truncate">プリズムキャッチ中（自動追尾ロック）</span>
+                      <span className="text-emerald-950 truncate">自動追尾ロック中</span>
                     ) : (
                       <span className="text-amber-900 truncate">
                         {telemetry.trackingMode === 'MANUAL' ? '手動視準モード' : 'プリズム未ロック'}
@@ -2883,7 +2888,7 @@ export const FieldPocketHardwareBar: React.FC<FieldPocketHardwareBarProps> = ({
                       fill={justCaughtPrism ? '#FFFFFF' : '#065F46'}
                       className="pointer-events-none"
                     >
-                      {justCaughtPrism ? 'キャッチ!' : 'ロック○'}
+                      {justCaughtPrism ? 'キャッチ!' : 'キャッチ中'}
                     </text>
                     <text
                       x="150"
