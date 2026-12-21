@@ -140,6 +140,9 @@ interface StakeoutPanelProps {
   onChangeStakeAutoAdvance?: (mode: 'next' | 'nearest' | 'off') => void;
   onlyUnstaked?: boolean;
   onChangeOnlyUnstaked?: (val: boolean) => void;
+  hiddenPointCount?: number;
+  onHidePoint?: (pointId: string) => void;
+  onOpenPointVisibility?: () => void;
   onShowTopNotice?: (text: string | null, tone?: 'ok' | 'warn' | 'error', durationMs?: number) => void;
 }
 
@@ -240,6 +243,9 @@ export const StakeoutPanel: React.FC<StakeoutPanelProps> = ({
   onChangeStakeAutoAdvance,
   onlyUnstaked: onlyUnstakedProp,
   onChangeOnlyUnstaked,
+  hiddenPointCount = 0,
+  onHidePoint,
+  onOpenPointVisibility,
   onShowTopNotice,
 }) => {
   const [stakeSection, setStakeSection] = useState<'coord' | 'route'>('coord');
@@ -2059,6 +2065,20 @@ export const StakeoutPanel: React.FC<StakeoutPanelProps> = ({
                   <IconHistoryClockColor className="w-4 h-4 shrink-0" />
                   <span>済 ({historyTargets.length})</span>
                 </button>
+                {onOpenPointVisibility && (
+                  <button
+                    type="button"
+                    onClick={onOpenPointVisibility}
+                    className={`min-h-[38px] px-2.5 rounded-xl border-2 text-xs font-extrabold flex items-center gap-1 shadow-2xs whitespace-nowrap ${
+                      hiddenPointCount > 0
+                        ? 'bg-amber-100 border-[#CA8A04] text-amber-950'
+                        : 'bg-white hover:bg-[#FEF9C3] border-amber-200 text-slate-700'
+                    }`}
+                  >
+                    <Eye className="w-3.5 h-3.5 shrink-0" />
+                    <span>{hiddenPointCount > 0 ? `表示点 (${hiddenPointCount})` : '表示点'}</span>
+                  </button>
+                )}
               </div>
             </div>
 
@@ -2118,18 +2138,20 @@ export const StakeoutPanel: React.FC<StakeoutPanelProps> = ({
                     const distFromSt = Math.hypot(pt.x - station.stationX, pt.y - station.stationY);
                     const typeBadge = getPointTypeLabel(pt.type);
                     return (
-                      <button
+                      <div
                         key={pt.id}
-                        type="button"
-                        onClick={() => {
-                          onSelectTarget(pt.id);
-                          setViewTab('radar');
-                        }}
-                        className={`w-full min-h-[56px] px-3 py-2.5 flex items-center justify-between gap-2 text-left ${
+                        className={`w-full min-h-[56px] px-3 py-2 flex items-center justify-between gap-1.5 ${
                           selected ? 'bg-[#FEF9C3]' : 'hover:bg-[#FEFCE8]'
                         }`}
                       >
-                        <div className="min-w-0">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            onSelectTarget(pt.id);
+                            setViewTab('radar');
+                          }}
+                          className="flex-1 min-w-0 py-0.5 text-left"
+                        >
                           <div className="flex items-center gap-1.5 text-sm font-mono font-extrabold text-slate-950 flex-wrap">
                             <span>{pt.name}</span>
                             <span
@@ -2154,12 +2176,32 @@ export const StakeoutPanel: React.FC<StakeoutPanelProps> = ({
                           <div className="text-[11px] font-mono text-slate-500 tabular-nums truncate">
                             X {fmtCoord(pt.x)} · Y {fmtCoord(pt.y)}
                           </div>
+                        </button>
+                        <div className="flex items-center gap-1 shrink-0">
+                          {onHidePoint && (
+                            <button
+                              type="button"
+                              onClick={() => onHidePoint(pt.id)}
+                              title={`${pt.name} を非表示`}
+                              aria-label={`${pt.name} を非表示`}
+                              className="min-w-[34px] min-h-[36px] px-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 border border-slate-300 text-slate-600 flex items-center justify-center"
+                            >
+                              <EyeOff className="w-3.5 h-3.5" />
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => {
+                              onSelectTarget(pt.id);
+                              setViewTab('radar');
+                            }}
+                            className="min-h-[36px] px-3 rounded-xl bg-[#FACC15] border border-[#CA8A04] text-slate-950 text-xs font-extrabold flex items-center gap-1"
+                          >
+                            <IconRadarGuide className="w-4 h-4 shrink-0" />
+                            <span>誘導</span>
+                          </button>
                         </div>
-                        <span className="min-h-[36px] px-3 rounded-xl bg-[#FACC15] border border-[#CA8A04] text-slate-950 text-xs font-extrabold flex items-center gap-1 shrink-0">
-                          <IconRadarGuide className="w-4 h-4 shrink-0" />
-                          <span>誘導</span>
-                        </span>
-                      </button>
+                      </div>
                     );
                   })}
                   {filteredListTargets.length > listVisibleLimit && (
@@ -2692,6 +2734,15 @@ export const StakeoutPanel: React.FC<StakeoutPanelProps> = ({
             type="button"
             onClick={async () => {
               if (continuousActiveRef.current || isContinuous) return;
+              if (telemetry.edmMode === 'TRK') {
+                setStakeShot(null);
+                setSlewNotice(null);
+                setSlewNoticeIsError(false);
+                continuousActiveRef.current = true;
+                onContinuousChange?.(true);
+                setIsContinuous(true);
+                return;
+              }
               if (onMeasureSingle) {
                 setSlewNoticeIsError(false);
                 setSlewNotice(null);
@@ -2700,6 +2751,7 @@ export const StakeoutPanel: React.FC<StakeoutPanelProps> = ({
                 if (recordStakeSnapshot(meas, true)) {
                   if (
                     meas.edmMode !== 'DR' &&
+                    meas.edmMode !== 'TRK' &&
                     (meas.trackingMode !== 'MANUAL' || meas.prismLocked)
                   ) {
                     void onReleaseTracking?.({silent: true});
@@ -2720,7 +2772,9 @@ export const StakeoutPanel: React.FC<StakeoutPanelProps> = ({
             className="min-h-[38px] px-1 rounded-2xl bg-[#FACC15] hover:bg-[#EAB308] border-2 border-[#CA8A04] disabled:opacity-55 text-slate-950 font-extrabold text-xs sm:text-sm flex flex-row items-center justify-center gap-1 shadow-md"
           >
             <IconMeasureCrosshair className="w-4 h-4 sm:w-5 sm:h-5 shrink-0" />
-            <span className="leading-none whitespace-nowrap">観 測</span>
+            <span className="leading-none whitespace-nowrap">
+              {telemetry.edmMode === 'TRK' && !isContinuous ? '連続観測' : '観 測'}
+            </span>
           </button>
         )}
 
@@ -3105,18 +3159,34 @@ export const StakeoutPanel: React.FC<StakeoutPanelProps> = ({
             onClick={(e) => e.stopPropagation()}
             className="w-full sm:max-w-sm rounded-t-2xl sm:rounded-2xl bg-white text-slate-900 border-2 border-[#EAB308] shadow-2xl overflow-hidden max-h-[82dvh] flex flex-col pb-safe"
           >
-            <div className="bg-[#FEF9C3] border-b-2 border-[#CA8A04] px-4 py-3 flex items-center justify-between shrink-0">
-              <span className="text-sm font-extrabold text-slate-950 flex items-center gap-2">
+            <div className="bg-[#FEF9C3] border-b-2 border-[#CA8A04] px-4 py-3 flex items-center justify-between gap-2 shrink-0">
+              <span className="text-sm font-extrabold text-slate-950 flex items-center gap-2 min-w-0 truncate">
                 <IconPointList className="w-5 h-5 shrink-0" />
-                <span>{pickerMode === 'all' ? '測設点を選択' : '打設履歴から選択'}</span>
+                <span className="truncate">{pickerMode === 'all' ? '測設点を選択' : '打設履歴から選択'}</span>
               </span>
-              <button
-                type="button"
-                onClick={() => setPickerMode(null)}
-                className="min-w-[40px] min-h-[40px] flex items-center justify-center text-slate-700"
-              >
-                <X className="w-5 h-5" />
-              </button>
+              <div className="flex items-center gap-1 shrink-0">
+                {onOpenPointVisibility && (
+                  <button
+                    type="button"
+                    onClick={onOpenPointVisibility}
+                    className={`min-h-[32px] px-2 rounded-lg border text-[11px] font-extrabold flex items-center gap-1 whitespace-nowrap ${
+                      hiddenPointCount > 0
+                        ? 'bg-amber-200 border-[#CA8A04] text-amber-950'
+                        : 'bg-white border-amber-300 text-slate-700 hover:bg-amber-50'
+                    }`}
+                  >
+                    <Eye className="w-3.5 h-3.5 shrink-0" />
+                    <span>{hiddenPointCount > 0 ? `表示点(${hiddenPointCount})` : '表示点'}</span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setPickerMode(null)}
+                  className="min-w-[36px] min-h-[36px] flex items-center justify-center text-slate-700"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
             </div>
             {pickerMode === 'all' && (
               <div className="px-3 py-2 bg-[#FEFCE8] border-b border-amber-200 space-y-1.5 shrink-0 text-xs">
@@ -3200,16 +3270,18 @@ export const StakeoutPanel: React.FC<StakeoutPanelProps> = ({
                     {src.slice(0, pickerVisibleLimit).map((pt) => {
                       const typeBadge = getPointTypeLabel(pt.type);
                       return (
-                        <button
+                        <div
                           key={pt.id}
-                          type="button"
-                          onClick={() => {
-                            onSelectTarget(pt.id);
-                            setPickerMode(null);
-                          }}
-                          className="w-full min-h-[56px] px-4 py-3 text-left hover:bg-[#FEF9C3] flex items-center justify-between gap-2"
+                          className="w-full min-h-[56px] px-3 py-2 hover:bg-[#FEF9C3] flex items-center justify-between gap-1.5"
                         >
-                          <div className="min-w-0">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              onSelectTarget(pt.id);
+                              setPickerMode(null);
+                            }}
+                            className="flex-1 min-w-0 py-1 text-left"
+                          >
                             <div className="text-sm font-mono font-bold text-slate-900 flex items-center gap-1.5 flex-wrap">
                               <span>{pt.name}</span>
                               <span
@@ -3226,13 +3298,26 @@ export const StakeoutPanel: React.FC<StakeoutPanelProps> = ({
                             <div className="text-[11px] font-mono text-slate-500 tabular-nums truncate">
                               X {fmtCoord(pt.x)} · Y {fmtCoord(pt.y)}
                             </div>
+                          </button>
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            {pt.staked && (
+                              <span className="text-[11px] font-bold text-emerald-600 shrink-0">
+                                済 {pt.stakedDeltaMm ?? 0}mm
+                              </span>
+                            )}
+                            {onHidePoint && (
+                              <button
+                                type="button"
+                                onClick={() => onHidePoint(pt.id)}
+                                title={`${pt.name} を非表示`}
+                                aria-label={`${pt.name} を非表示`}
+                                className="min-w-[34px] min-h-[34px] px-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 border border-slate-300 text-slate-600 flex items-center justify-center"
+                              >
+                                <EyeOff className="w-3.5 h-3.5" />
+                              </button>
+                            )}
                           </div>
-                          {pt.staked && (
-                            <span className="text-[11px] font-bold text-emerald-600 shrink-0">
-                              済 {pt.stakedDeltaMm ?? 0}mm
-                            </span>
-                          )}
-                        </button>
+                        </div>
                       );
                     })}
                     {src.length > pickerVisibleLimit && (

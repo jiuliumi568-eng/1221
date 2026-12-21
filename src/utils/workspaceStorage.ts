@@ -330,6 +330,7 @@ export function normalizeSurveyJob(raw: Partial<SurveyJob>): SurveyJob | null {
     crossSections: Array.isArray(raw.crossSections) ? raw.crossSections : [],
     alignmentRoute: raw.alignmentRoute ?? null,
     hiddenPointIds: Array.isArray(raw.hiddenPointIds) ? raw.hiddenPointIds : [],
+    showHashPoints: Boolean(raw.showHashPoints),
   };
 }
 

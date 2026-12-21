@@ -4,6 +4,7 @@ import {SurveyLine, SurveyPoint} from '../types/survey';
 import {
   buildPointPrefixGroups,
   extractPointPrefix,
+  isHashNamedPoint,
   isSimaImportedPoint,
   matchPointPrefixStrict,
   NUMERIC_ONLY_PREFIX_KEY,
@@ -14,10 +15,11 @@ interface PointVisibilityModalProps {
   points: SurveyPoint[];
   lines?: SurveyLine[];
   hiddenPointIds: string[];
+  showHashPoints?: boolean;
   coordDecimals?: 3 | 4;
   initialScope?: 'all' | 'sima';
-  onApply: (nextHiddenIds: string[]) => void;
-  onApplyAndOpenMap?: (nextHiddenIds: string[]) => void;
+  onApply: (nextHiddenIds: string[], nextShowHashPoints: boolean) => void;
+  onApplyAndOpenMap?: (nextHiddenIds: string[], nextShowHashPoints: boolean) => void;
   onClose: () => void;
 }
 
@@ -33,6 +35,7 @@ export const PointVisibilityModal: React.FC<PointVisibilityModalProps> = ({
   points,
   lines = [],
   hiddenPointIds,
+  showHashPoints = false,
   initialScope,
   onApply,
   onApplyAndOpenMap,
@@ -40,6 +43,10 @@ export const PointVisibilityModal: React.FC<PointVisibilityModalProps> = ({
 }) => {
   const simaCount = useMemo(
     () => points.filter((p) => isSimaImportedPoint(p)).length,
+    [points]
+  );
+  const hashPointCount = useMemo(
+    () => points.filter((p) => isHashNamedPoint(p)).length,
     [points]
   );
 
@@ -54,12 +61,15 @@ export const PointVisibilityModal: React.FC<PointVisibilityModalProps> = ({
   const [lotQuery, setLotQuery] = useState('');
   const [searchQuery, setSearchQuery] = useState('');
   const [stateFilter, setStateFilter] = useState<'all' | 'visible' | 'hidden'>('all');
+  const [draftShowHashPoints, setDraftShowHashPoints] = useState<boolean>(showHashPoints);
   const [draftHiddenIds, setDraftHiddenIds] = useState<string[]>(() => {
     const valid = new Set(points.map((p) => p.id));
     return hiddenPointIds.filter((id) => valid.has(id));
   });
 
   const draftHiddenSet = useMemo(() => new Set(draftHiddenIds), [draftHiddenIds]);
+  const isPointHiddenInDraft = (pt: SurveyPoint) =>
+    draftHiddenSet.has(pt.id) || (!draftShowHashPoints && isHashNamedPoint(pt));
 
   const effectiveScope = scope === 'sima' && simaCount > 0 ? 'sima' : 'all';
 
@@ -243,8 +253,8 @@ export const PointVisibilityModal: React.FC<PointVisibilityModalProps> = ({
     });
   };
 
-  const totalVisibleCount = points.length - draftHiddenSet.size;
-  const scopedVisibleCount = scopedPoints.filter((p) => !draftHiddenSet.has(p.id)).length;
+  const totalVisibleCount = points.filter((p) => !isPointHiddenInDraft(p)).length;
+  const scopedVisibleCount = scopedPoints.filter((p) => !isPointHiddenInDraft(p)).length;
 
   return (
     <div
@@ -305,6 +315,25 @@ export const PointVisibilityModal: React.FC<PointVisibilityModalProps> = ({
             >
               すべて ({points.length})
             </button>
+            {hashPointCount > 0 && (
+              <button
+                type="button"
+                aria-pressed={draftShowHashPoints}
+                onClick={() => setDraftShowHashPoints((v) => !v)}
+                className={`min-h-[26px] sm:min-h-[30px] px-2 rounded-md border font-bold text-[10px] sm:text-[11px] inline-flex items-center gap-1 ${
+                  draftShowHashPoints
+                    ? 'bg-emerald-600 border-emerald-700 text-white'
+                    : 'bg-white border-slate-300 text-slate-600'
+                }`}
+              >
+                {draftShowHashPoints ? (
+                  <Eye className="w-3 h-3 shrink-0" />
+                ) : (
+                  <EyeOff className="w-3 h-3 shrink-0" />
+                )}
+                <span>#点 ({hashPointCount})</span>
+              </button>
+            )}
           </div>
           <div className="flex items-center gap-1.5 ml-auto">
             <div className="inline-flex items-center rounded-md border border-slate-300 bg-white overflow-hidden">
@@ -663,7 +692,8 @@ export const PointVisibilityModal: React.FC<PointVisibilityModalProps> = ({
                 <div className="p-4 text-center text-slate-500">該当する点はありません</div>
               ) : (
                 filteredListPoints.map((pt) => {
-                  const isVisible = !draftHiddenSet.has(pt.id);
+                  const isHiddenByHash = !draftShowHashPoints && isHashNamedPoint(pt);
+                  const isVisible = !draftHiddenSet.has(pt.id) && !isHiddenByHash;
                   const pfx = extractPointPrefix(pt.name);
                   const lotNames = pointLotNamesMap.get(pt.id) ?? [];
                   const shownLots = lotNames.slice(0, 2);
@@ -728,7 +758,7 @@ export const PointVisibilityModal: React.FC<PointVisibilityModalProps> = ({
                             : 'bg-slate-200 text-slate-600'
                         }`}
                       >
-                        {isVisible ? '表示' : '非表示'}
+                        {isVisible ? '表示' : isHiddenByHash ? '#非表示' : '非表示'}
                       </span>
                     </label>
                   );
@@ -763,7 +793,7 @@ export const PointVisibilityModal: React.FC<PointVisibilityModalProps> = ({
             <button
               type="button"
               onClick={() => {
-                onApply(draftHiddenIds);
+                onApply(draftHiddenIds, draftShowHashPoints);
                 onClose();
               }}
               className="min-h-[34px] sm:min-h-[38px] px-3 sm:px-3.5 rounded-lg bg-white hover:bg-amber-50 border border-[#CA8A04] text-[#92400E] font-extrabold text-[11px] sm:text-xs"
@@ -774,7 +804,7 @@ export const PointVisibilityModal: React.FC<PointVisibilityModalProps> = ({
               <button
                 type="button"
                 onClick={() => {
-                  onApplyAndOpenMap(draftHiddenIds);
+                  onApplyAndOpenMap(draftHiddenIds, draftShowHashPoints);
                   onClose();
                 }}
                 className="min-h-[34px] sm:min-h-[38px] px-3 sm:px-4 rounded-lg bg-[#FACC15] hover:bg-[#EAB308] border border-[#CA8A04] text-slate-950 font-extrabold text-[11px] sm:text-xs inline-flex items-center gap-1"

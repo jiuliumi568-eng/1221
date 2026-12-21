@@ -4,9 +4,11 @@ import android.Manifest
 import android.annotation.SuppressLint
 import android.app.Activity
 import android.app.ActivityManager
+import android.content.BroadcastReceiver
 import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
 import android.media.AudioAttributes
@@ -123,6 +125,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
     private var ttsLoudnessEnhancer: LoudnessEnhancer? = null
     private var ttsAudioFocusRequest: AudioFocusRequest? = null
     private var ttsTempFile: File? = null
+    private var audioMuteReceiver: BroadcastReceiver? = null
     @Volatile
     private var activeTtsUtteranceId: String? = null
     private val ttsSynthIdCounter = AtomicInteger(0)
@@ -287,6 +290,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         volumeControlStream = AudioManager.STREAM_MUSIC
+        registerAudioMuteReceiver()
         applyInstantRotationAnimation()
         syncScreenOrientation()
         if (savedInstanceState != null) {
@@ -519,7 +523,8 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
 
         val isVolumeKey =
             event.keyCode == KeyEvent.KEYCODE_VOLUME_UP ||
-            event.keyCode == KeyEvent.KEYCODE_VOLUME_DOWN
+            event.keyCode == KeyEvent.KEYCODE_VOLUME_DOWN ||
+            event.keyCode == KeyEvent.KEYCODE_VOLUME_MUTE
 
         if (mappedKey != null && (remoteShutterInterceptEnabled || remoteKeyCaptureActive)) {
             if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
@@ -535,16 +540,19 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
             val am = getSystemService(Context.AUDIO_SERVICE) as? AudioManager
             if (am != null) {
                 if (event.action == KeyEvent.ACTION_DOWN) {
-                    val dir = if (event.keyCode == KeyEvent.KEYCODE_VOLUME_UP) {
-                        AudioManager.ADJUST_RAISE
-                    } else {
-                        AudioManager.ADJUST_LOWER
+                    val dir = when (event.keyCode) {
+                        KeyEvent.KEYCODE_VOLUME_UP -> AudioManager.ADJUST_RAISE
+                        KeyEvent.KEYCODE_VOLUME_MUTE -> AudioManager.ADJUST_TOGGLE_MUTE
+                        else -> AudioManager.ADJUST_LOWER
                     }
                     am.adjustStreamVolume(
                         AudioManager.STREAM_MUSIC,
                         dir,
                         AudioManager.FLAG_SHOW_UI
                     )
+                    if (isDeviceAudioMuted()) {
+                        stopTtsPlayback(stopTtsEngine = true)
+                    }
                 }
                 return true
             }
@@ -1687,6 +1695,9 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
         }
 
         @JavascriptInterface
+        fun isDeviceAudioMuted(): Boolean = this@MainActivity.isDeviceAudioMuted()
+
+        @JavascriptInterface
         fun stopSpeech() {
             runOnUiThread {
                 stopTtsPlayback()
@@ -2402,6 +2413,37 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
         abandonSpeechAudioFocus()
     }
 
+    private fun isDeviceAudioMuted(): Boolean {
+        val am = getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return false
+        val mediaMuted = am.getStreamVolume(AudioManager.STREAM_MUSIC) <= 0 ||
+            (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M &&
+                runCatching { am.isStreamMute(AudioManager.STREAM_MUSIC) }.getOrDefault(false))
+        val ringerMuted = am.ringerMode == AudioManager.RINGER_MODE_SILENT ||
+            am.ringerMode == AudioManager.RINGER_MODE_VIBRATE
+        return mediaMuted || ringerMuted
+    }
+
+    private fun registerAudioMuteReceiver() {
+        if (audioMuteReceiver != null) return
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(context: Context?, intent: Intent?) {
+                if (isDeviceAudioMuted()) {
+                    runOnUiThread {
+                        stopTtsPlayback(stopTtsEngine = true)
+                    }
+                }
+            }
+        }
+        val filter = IntentFilter().apply {
+            addAction(AudioManager.RINGER_MODE_CHANGED_ACTION)
+            addAction("android.media.VOLUME_CHANGED_ACTION")
+        }
+        runCatching {
+            ContextCompat.registerReceiver(this, receiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
+            audioMuteReceiver = receiver
+        }
+    }
+
     private fun speakViaTtsDirect(
         engine: TextToSpeech,
         text: String,
@@ -2410,6 +2452,10 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
         rate: Float,
         utteranceId: String
     ) {
+        if (isDeviceAudioMuted() || gain <= 0.001f) {
+            stopTtsPlayback(stopTtsEngine = true)
+            return
+        }
         requestSpeechAudioFocus()
         engine.setPitch(pitch)
         engine.setSpeechRate(rate)
@@ -2434,6 +2480,11 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
 
     private fun playSynthesizedTtsFile(utteranceId: String, req: TtsSynthRequest) {
         ttsWatchdogJobs.remove(utteranceId)?.cancel()
+        if (isDeviceAudioMuted() || req.gain <= 0.001f) {
+            runCatching { req.file.delete() }
+            stopTtsPlayback(stopTtsEngine = true)
+            return
+        }
         if (!req.file.exists() || req.file.length() <= 44L) {
             handleSynthError(utteranceId)
             return
@@ -2482,11 +2533,20 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 true
             }
             mp.prepare()
-            runCatching {
-                val enhancer = LoudnessEnhancer(mp.audioSessionId)
-                enhancer.setTargetGain((850f * playerVol).toInt().coerceIn(0, 1000))
-                enhancer.enabled = true
-                ttsLoudnessEnhancer = enhancer
+            if (isDeviceAudioMuted()) {
+                runCatching { mp.release() }
+                if (ttsMediaPlayer === mp) ttsMediaPlayer = null
+                runCatching { req.file.delete() }
+                abandonSpeechAudioFocus()
+                return
+            }
+            if (playerVol > 0.001f) {
+                runCatching {
+                    val enhancer = LoudnessEnhancer(mp.audioSessionId)
+                    enhancer.setTargetGain((850f * playerVol).toInt().coerceIn(0, 1000))
+                    enhancer.enabled = true
+                    ttsLoudnessEnhancer = enhancer
+                }
             }
             mp.start()
         }.isSuccess
@@ -2510,7 +2570,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
         runCatching {
             val clampedVol = volume.coerceIn(0f, 1f)
             stopTtsPlayback(stopTtsEngine = true)
-            if (clampedVol <= 0.001f || text.isBlank()) return@runCatching
+            if (isDeviceAudioMuted() || clampedVol <= 0.001f || text.isBlank()) return@runCatching
             val engine = tts ?: return@runCatching
             val allVoices = runCatching { engine.voices }.getOrNull()
             if (allVoices != null) {
@@ -2671,6 +2731,10 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
 
     override fun onDestroy() {
         super.onDestroy()
+        audioMuteReceiver?.let { receiver ->
+            runCatching { unregisterReceiver(receiver) }
+        }
+        audioMuteReceiver = null
         stopTtsPlayback()
         runCatching {
             tts?.shutdown()

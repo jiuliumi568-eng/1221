@@ -802,6 +802,7 @@ export interface SurveyJob {
   elevationUnification?: ElevationUnificationConfig;
   alignmentRoute?: AlignmentRoute | null;
   hiddenPointIds?: string[];
+  showHashPoints?: boolean;
 }
 
 export interface CommLogEntry {

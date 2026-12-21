@@ -1,6 +1,7 @@
 import React, {useEffect, useRef, useState} from 'react';
 import {
   Bluetooth,
+  Check,
   CheckCircle2,
   ChevronDown,
   ChevronLeft,
@@ -16,6 +17,7 @@ import {
   Map as MapIcon,
   Maximize2,
   Minimize2,
+  Pencil,
   Pin,
   Play,
   Plus,
@@ -306,6 +308,8 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
   const [newRadialKind, setNewRadialKind] = useState('');
 
   // GIS & Data I/O settings state
+  const [editingGisLayerId, setEditingGisLayerId] = useState<string | null>(null);
+  const [editingGisLayerName, setEditingGisLayerName] = useState('');
   const [exchangeTab, setExchangeTab] = useState<ExchangeSettingsTab>('import');
   const [gisKind, setGisKind] = useState<'geojson' | 'csv' | 'pmtiles'>('geojson');
   const gisCsvMode: CsvCoordMode = settings.gisCsvMode ?? 'auto';
@@ -4574,8 +4578,67 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                           <span className="px-1.5 py-0.5 rounded bg-slate-200 text-[10px] font-mono font-bold uppercase text-slate-700 shrink-0">
                             {gl.kind}
                           </span>
-                          <div className="min-w-0">
-                            <div className="font-extrabold text-slate-900 truncate">{gl.name}</div>
+                          <div className="min-w-0 flex-1">
+                            {editingGisLayerId === gl.id && onUpdateGisLayer ? (
+                              <form
+                                className="flex items-center gap-1"
+                                onSubmit={(e) => {
+                                  e.preventDefault();
+                                  const nextName = editingGisLayerName.trim();
+                                  if (nextName) {
+                                    onUpdateGisLayer(gl.id, {name: nextName});
+                                  }
+                                  setEditingGisLayerId(null);
+                                }}
+                              >
+                                <input
+                                  type="text"
+                                  value={editingGisLayerName}
+                                  onChange={(e) => setEditingGisLayerName(e.target.value)}
+                                  onKeyDown={(e) => {
+                                    if (e.key === 'Escape') {
+                                      setEditingGisLayerId(null);
+                                    }
+                                  }}
+                                  autoFocus
+                                  aria-label="GISレイヤ名"
+                                  className="h-7 px-2 rounded border border-amber-400 bg-white text-xs font-bold text-slate-900 min-w-[120px] flex-1"
+                                />
+                                <button
+                                  type="submit"
+                                  aria-label="レイヤ名を保存"
+                                  className="h-7 w-7 rounded bg-emerald-600 hover:bg-emerald-700 text-white flex items-center justify-center shrink-0"
+                                >
+                                  <Check className="w-3.5 h-3.5" />
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setEditingGisLayerId(null)}
+                                  aria-label="キャンセル"
+                                  className="h-7 w-7 rounded border border-slate-300 bg-white hover:bg-slate-100 text-slate-600 flex items-center justify-center shrink-0"
+                                >
+                                  <X className="w-3.5 h-3.5" />
+                                </button>
+                              </form>
+                            ) : (
+                              <div className="flex items-center gap-1 min-w-0">
+                                <div className="font-extrabold text-slate-900 truncate">{gl.name}</div>
+                                {onUpdateGisLayer && (
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setEditingGisLayerId(gl.id);
+                                      setEditingGisLayerName(gl.name);
+                                    }}
+                                    aria-label={`${gl.name}のレイヤ名を変更`}
+                                    title="レイヤ名を変更"
+                                    className="h-6 w-6 rounded hover:bg-slate-200 text-slate-500 hover:text-slate-900 flex items-center justify-center shrink-0"
+                                  >
+                                    <Pencil className="w-3 h-3" />
+                                  </button>
+                                )}
+                              </div>
+                            )}
                             <div className="text-[11px] font-mono text-slate-500">
                               {gl.kind === 'pmtiles' && gl.pmtilesMeta
                                 ? `${gl.pmtilesMeta.tileType === 'mvt' ? 'ベクタMVT' : 'ラスタ'} Z${gl.pmtilesMeta.minZoom}-${gl.pmtilesMeta.maxZoom}`

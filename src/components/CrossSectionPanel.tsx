@@ -63,6 +63,11 @@ import {
   getActiveCalc,
   roundDecimal,
 } from '../utils/rounding';
+import {
+  hasPointElevation,
+  isHashNamedPoint,
+  isObservedSurveyPoint,
+} from '../utils/pointVisibility';
 import {SurveyPlanMap} from './SurveyPlanMap';
 import {
   PreviewMeasureResult,
@@ -127,6 +132,7 @@ interface CrossSectionPanelProps {
   allPointsForNaming?: SurveyPoint[];
   totalPointCount?: number;
   hiddenPointCount?: number;
+  showHashPoints?: boolean;
   onOpenPointVisibility?: () => void;
   memos?: CadMemo[];
   structures?: CadStructure[];
@@ -547,6 +553,7 @@ export const CrossSectionPanel: React.FC<CrossSectionPanelProps> = ({
   allPointsForNaming,
   totalPointCount,
   hiddenPointCount,
+  showHashPoints = false,
   onOpenPointVisibility,
   memos = [],
   structures = [],
@@ -724,6 +731,42 @@ export const CrossSectionPanel: React.FC<CrossSectionPanelProps> = ({
     [seqMerge]
   );
   const [hiddenMapStationKeys, setHiddenMapStationKeys] = useState<string[]>([]);
+  const [hideNoElevation, setHideNoElevation] = useState<boolean>(() => {
+    try {
+      return window.localStorage.getItem('s5_xs_hide_no_elev_v1') === '1';
+    } catch {
+      return false;
+    }
+  });
+  const [hideObservedPoints, setHideObservedPoints] = useState<boolean>(() => {
+    try {
+      return window.localStorage.getItem('s5_xs_hide_obs_v1') === '1';
+    } catch {
+      return false;
+    }
+  });
+  const handleToggleHideNoElevation = () => {
+    setHideNoElevation((prev) => {
+      const next = !prev;
+      try {
+        window.localStorage.setItem('s5_xs_hide_no_elev_v1', next ? '1' : '0');
+      } catch {
+        // ignore
+      }
+      return next;
+    });
+  };
+  const handleToggleHideObservedPoints = () => {
+    setHideObservedPoints((prev) => {
+      const next = !prev;
+      try {
+        window.localStorage.setItem('s5_xs_hide_obs_v1', next ? '1' : '0');
+      } catch {
+        // ignore
+      }
+      return next;
+    });
+  };
 
   useEffect(() => {
     setHiddenMapStationKeys([]);
@@ -1419,15 +1462,31 @@ export const CrossSectionPanel: React.FC<CrossSectionPanelProps> = ({
   }, [points, projectedSamples, mode, records, station.sessionId, station.stationName]);
 
   const filteredMapPreviewPoints = useMemo<SurveyPoint[]>(() => {
-    if (hiddenMapStationKeySet.size === 0 || seqMerge.stations.length < 2) {
+    const hasStationFilter =
+      hiddenMapStationKeySet.size > 0 && seqMerge.stations.length >= 2;
+    if (!hasStationFilter && !hideNoElevation && !hideObservedPoints && showHashPoints) {
       return mapPreviewPoints;
     }
     return mapPreviewPoints.filter((pt) => {
-      const sk = resolveStationKeyForPoint(pt);
-      return !sk || !hiddenMapStationKeySet.has(sk);
+      if (!showHashPoints && isHashNamedPoint(pt)) return false;
+      if (hideNoElevation && !hasPointElevation(pt)) return false;
+      if (hideObservedPoints && isObservedSurveyPoint(pt)) return false;
+      if (hasStationFilter) {
+        const sk = resolveStationKeyForPoint(pt);
+        if (sk && hiddenMapStationKeySet.has(sk)) return false;
+      }
+      return true;
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [mapPreviewPoints, hiddenMapStationKeySet, seqMerge.stations.length, stationLookupMaps]);
+  }, [
+    mapPreviewPoints,
+    hiddenMapStationKeySet,
+    seqMerge.stations.length,
+    stationLookupMaps,
+    hideNoElevation,
+    hideObservedPoints,
+    showHashPoints,
+  ]);
 
   const mapPreviewLines = useMemo<SurveyLine[]>(() => {
     const savedLines: SurveyLine[] = records
@@ -1453,7 +1512,12 @@ export const CrossSectionPanel: React.FC<CrossSectionPanelProps> = ({
   }, [lines, records, projectedSamples, stationLabel]);
 
   const filteredMapPreviewLines = useMemo<SurveyLine[]>(() => {
-    if (hiddenMapStationKeySet.size === 0 || seqMerge.stations.length < 2) {
+    const hasAnyFilter =
+      (hiddenMapStationKeySet.size > 0 && seqMerge.stations.length >= 2) ||
+      hideNoElevation ||
+      hideObservedPoints ||
+      !showHashPoints;
+    if (!hasAnyFilter) {
       return mapPreviewLines;
     }
     const visIds = new Set(filteredMapPreviewPoints.map((p) => p.id));
@@ -1461,16 +1525,23 @@ export const CrossSectionPanel: React.FC<CrossSectionPanelProps> = ({
       (line) =>
         line.pointIds.length === 0 || line.pointIds.every((pid) => visIds.has(pid))
     );
-  }, [mapPreviewLines, filteredMapPreviewPoints, hiddenMapStationKeySet, seqMerge.stations.length]);
+  }, [
+    mapPreviewLines,
+    filteredMapPreviewPoints,
+    hiddenMapStationKeySet,
+    seqMerge.stations.length,
+    hideNoElevation,
+    hideObservedPoints,
+    showHashPoints,
+  ]);
 
   useEffect(() => {
     if (!inspectedMapPointId) return;
-    if (hiddenMapStationKeySet.size === 0 || seqMerge.stations.length < 2) return;
     const stillVisible = filteredMapPreviewPoints.some((p) => p.id === inspectedMapPointId);
     if (!stillVisible) {
       setInspectedMapPointId(null);
     }
-  }, [inspectedMapPointId, filteredMapPreviewPoints, hiddenMapStationKeySet, seqMerge.stations.length]);
+  }, [inspectedMapPointId, filteredMapPreviewPoints]);
 
   const inspectedMapPoint = useMemo(
     () =>
@@ -5662,14 +5733,16 @@ export const CrossSectionPanel: React.FC<CrossSectionPanelProps> = ({
             </div>
           </div>
           <div className="flex items-center gap-2 shrink-0">
-            <div className="text-right font-mono tabular-nums">
-              <span className="text-[10px] font-sans font-bold text-emerald-700 mr-1">
-                高さ Z
-              </span>
-              <span className="text-lg font-black text-emerald-700">
-                {fmtHeight(inspectedMapPoint.z)}m
-              </span>
-            </div>
+            {hasPointElevation(inspectedMapPoint) && (
+              <div className="text-right font-mono tabular-nums">
+                <span className="text-[10px] font-sans font-bold text-emerald-700 mr-1">
+                  高さ Z
+                </span>
+                <span className="text-lg font-black text-emerald-700">
+                  {fmtHeight(inspectedMapPoint.z)}m
+                </span>
+              </div>
+            )}
             <button
               type="button"
               onClick={() => setInspectedMapPointId(null)}
@@ -5682,21 +5755,25 @@ export const CrossSectionPanel: React.FC<CrossSectionPanelProps> = ({
         </div>
 
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1 font-mono text-[11px] text-slate-700 tabular-nums bg-slate-50 border border-slate-200 rounded-xl px-2.5 py-1.5">
-          <span>
-            ST比{' '}
-            <strong className={dzFromStation >= 0 ? 'text-emerald-700' : 'text-red-600'}>
-              {dzFromStation >= 0 ? '+' : ''}
-              {fmtHeight(dzFromStation)}m
-            </strong>
-          </span>
-          {kbmDiff !== null && kbmState && (
-            <span>
-              KBM比{' '}
-              <strong className={kbmDiff >= 0 ? 'text-emerald-700' : 'text-red-600'}>
-              {kbmDiff >= 0 ? '+' : ''}
-              {fmtHeight(kbmDiff)}m
-            </strong>
-          </span>
+          {hasPointElevation(inspectedMapPoint) && (
+            <>
+              <span>
+                ST比{' '}
+                <strong className={dzFromStation >= 0 ? 'text-emerald-700' : 'text-red-600'}>
+                  {dzFromStation >= 0 ? '+' : ''}
+                  {fmtHeight(dzFromStation)}m
+                </strong>
+              </span>
+              {kbmDiff !== null && kbmState && (
+                <span>
+                  KBM比{' '}
+                  <strong className={kbmDiff >= 0 ? 'text-emerald-700' : 'text-red-600'}>
+                  {kbmDiff >= 0 ? '+' : ''}
+                  {fmtHeight(kbmDiff)}m
+                </strong>
+              </span>
+              )}
+            </>
           )}
           <span>HD {fmtDist(hdFromStation)}m</span>
           {inspectedMapMeta?.offsetM != null && (
@@ -5822,6 +5899,11 @@ export const CrossSectionPanel: React.FC<CrossSectionPanelProps> = ({
           hiddenStationKeys={hiddenMapStationKeys}
           onToggleStationVisibility={toggleMapStationVisibility}
           onShowAllStations={() => setHiddenMapStationKeys([])}
+          hideNoElevation={hideNoElevation}
+          onToggleHideNoElevation={handleToggleHideNoElevation}
+          hideObservedPoints={hideObservedPoints}
+          onToggleHideObservedPoints={handleToggleHideObservedPoints}
+          showHashPoints={showHashPoints}
           onBack={() =>
             onRequestInternalNav
               ? onRequestInternalNav('縦横断種別メニュー', () => setScreen('hub'))
@@ -6139,6 +6221,32 @@ export const CrossSectionPanel: React.FC<CrossSectionPanelProps> = ({
                   })}
                 </div>
               )}
+              <div className="pointer-events-auto flex items-center gap-1 rounded-full bg-white/95 backdrop-blur-xs border border-slate-300 px-1.5 py-1 shadow-md">
+                <button
+                  type="button"
+                  aria-pressed={hideNoElevation}
+                  onClick={handleToggleHideNoElevation}
+                  className={`h-6 px-2 rounded-full text-[10.5px] font-extrabold border whitespace-nowrap transition-colors ${
+                    hideNoElevation
+                      ? 'bg-slate-900 border-slate-900 text-[#FEF08A]'
+                      : 'bg-white border-slate-300 text-slate-700 hover:bg-slate-100'
+                  }`}
+                >
+                  高さなし非表示
+                </button>
+                <button
+                  type="button"
+                  aria-pressed={hideObservedPoints}
+                  onClick={handleToggleHideObservedPoints}
+                  className={`h-6 px-2 rounded-full text-[10.5px] font-extrabold border whitespace-nowrap transition-colors ${
+                    hideObservedPoints
+                      ? 'bg-slate-900 border-slate-900 text-[#FEF08A]'
+                      : 'bg-white border-slate-300 text-slate-700 hover:bg-slate-100'
+                  }`}
+                >
+                  観測測点非表示
+                </button>
+              </div>
               {!inspectedMapPoint && seqMerge.stations.length < 2 && (
                 <div className="rounded-full bg-slate-900/80 text-white px-3 py-1 text-[11px] font-bold shadow-md">
                   平面上の点をタップすると高さ (Z) を確認できます
@@ -6165,7 +6273,7 @@ export const CrossSectionPanel: React.FC<CrossSectionPanelProps> = ({
             pickedPointBadges={
               isPickingOverlapFromMap
                 ? overlapMapBadges
-                : inspectedMapPoint
+                : inspectedMapPoint && hasPointElevation(inspectedMapPoint)
                 ? {
                     [inspectedMapPoint.id]: {
                       label: `Z ${fmtHeight(inspectedMapPoint.z)}m`,

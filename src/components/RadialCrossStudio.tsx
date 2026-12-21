@@ -39,6 +39,11 @@ import {
 import {computeSequentialMerge} from '../utils/elevationUnification';
 import {calcPointFromPolar, formatDMS, stepPointName} from '../utils/surveyMath';
 import {fmtCoord, fmtDist, fmtHeight} from '../utils/rounding';
+import {
+  hasPointElevation,
+  isHashNamedPoint,
+  isObservedSurveyPoint,
+} from '../utils/pointVisibility';
 import {matchRemoteBinding} from '../utils/remoteShutter';
 import {playErrorBeep, playSuccessBeep} from '../utils/soundEngine';
 import {BACKGROUND_MAP_OPTIONS, SurveyPlanMap} from './SurveyPlanMap';
@@ -105,6 +110,11 @@ export interface RadialCrossStudioProps {
   hiddenStationKeys: string[];
   onToggleStationVisibility: (stationKey: string) => void;
   onShowAllStations: () => void;
+  hideNoElevation?: boolean;
+  onToggleHideNoElevation?: () => void;
+  hideObservedPoints?: boolean;
+  onToggleHideObservedPoints?: () => void;
+  showHashPoints?: boolean;
 
   // Actions
   onBack: () => void;
@@ -198,6 +208,11 @@ export const RadialCrossStudio: React.FC<RadialCrossStudioProps> = ({
   hiddenStationKeys,
   onToggleStationVisibility,
   onShowAllStations,
+  hideNoElevation = false,
+  onToggleHideNoElevation,
+  hideObservedPoints = false,
+  onToggleHideObservedPoints,
+  showHashPoints = false,
   onBack,
   onOpenStationSetup,
   onMoveStation,
@@ -333,13 +348,22 @@ export const RadialCrossStudio: React.FC<RadialCrossStudioProps> = ({
       return null;
     };
 
+    const shouldIncludePt = (pt: SurveyPoint) => {
+      if (!showHashPoints && isHashNamedPoint(pt)) return false;
+      if (hideNoElevation && !hasPointElevation(pt)) return false;
+      if (hideObservedPoints && isObservedSurveyPoint(pt)) return false;
+      return true;
+    };
+
     const hasFilter = hiddenKeySet.size > 0 && seqMerge.stations.length >= 2;
-    const basePts = hasFilter
-      ? points.filter((pt) => {
-          const sk = resolvePtStKey(pt);
-          return !sk || !hiddenKeySet.has(sk);
-        })
-      : points;
+    const basePts = points.filter((pt) => {
+      if (!shouldIncludePt(pt)) return false;
+      if (hasFilter) {
+        const sk = resolvePtStKey(pt);
+        if (sk && hiddenKeySet.has(sk)) return false;
+      }
+      return true;
+    });
 
     const extra: SurveyPoint[] = [];
     for (const r of records) {
@@ -349,7 +373,7 @@ export const RadialCrossStudio: React.FC<RadialCrossStudioProps> = ({
           const sk = resolveSampleStKey(s, r.stationSessionId, r.stationName);
           if (sk && hiddenKeySet.has(sk)) continue;
         }
-        extra.push({
+        const candidate: SurveyPoint = {
           id: `rec_xs_pt_${r.id}:${s.id}`,
           name: s.pointName,
           x: s.x,
@@ -360,7 +384,9 @@ export const RadialCrossStudio: React.FC<RadialCrossStudioProps> = ({
           createdAt: '',
           stationSessionId: s.stationSessionId || r.stationSessionId,
           stationName: s.stationName || r.stationName,
-        });
+        };
+        if (!shouldIncludePt(candidate)) continue;
+        extra.push(candidate);
       }
     }
     for (const s of samples) {
@@ -369,7 +395,7 @@ export const RadialCrossStudio: React.FC<RadialCrossStudioProps> = ({
         const sk = resolveSampleStKey(s, station.sessionId, station.stationName);
         if (sk && hiddenKeySet.has(sk)) continue;
       }
-      extra.push({
+      const candidate: SurveyPoint = {
         id: `xs_pt_${s.id}`,
         name: s.pointName,
         x: s.x,
@@ -380,16 +406,42 @@ export const RadialCrossStudio: React.FC<RadialCrossStudioProps> = ({
         createdAt: '',
         stationSessionId: s.stationSessionId || station.sessionId,
         stationName: s.stationName || station.stationName,
-      });
+      };
+      if (!shouldIncludePt(candidate)) continue;
+      extra.push(candidate);
     }
     return [...basePts, ...extra];
-  }, [points, samples, records, seqMerge, hiddenKeySet, station.sessionId, station.stationName]);
+  }, [
+    points,
+    samples,
+    records,
+    seqMerge,
+    hiddenKeySet,
+    station.sessionId,
+    station.stationName,
+    hideNoElevation,
+    hideObservedPoints,
+    showHashPoints,
+  ]);
 
   const mapLines = useMemo(() => {
-    if (hiddenKeySet.size === 0 || seqMerge.stations.length < 2) return lines;
+    const hasAnyFilter =
+      (hiddenKeySet.size > 0 && seqMerge.stations.length >= 2) ||
+      hideNoElevation ||
+      hideObservedPoints ||
+      !showHashPoints;
+    if (!hasAnyFilter) return lines;
     const vis = new Set(mapPoints.map((p) => p.id));
     return lines.filter((l) => l.pointIds.length === 0 || l.pointIds.every((id) => vis.has(id)));
-  }, [lines, mapPoints, hiddenKeySet.size, seqMerge.stations.length]);
+  }, [
+    lines,
+    mapPoints,
+    hiddenKeySet.size,
+    seqMerge.stations.length,
+    hideNoElevation,
+    hideObservedPoints,
+    showHashPoints,
+  ]);
 
   const radialSegments = useMemo(() => {
     if (!showRadialLines) return undefined;
@@ -768,6 +820,44 @@ export const RadialCrossStudio: React.FC<RadialCrossStudioProps> = ({
                       </div>
                     </div>
 
+                    {(onToggleHideNoElevation || onToggleHideObservedPoints) && (
+                      <div className="pt-2 border-t border-slate-100 space-y-1">
+                        <div className="text-[10.5px] font-bold text-slate-500 px-0.5">
+                          表示フィルタ
+                        </div>
+                        <div className="grid grid-cols-2 gap-1">
+                          {onToggleHideNoElevation && (
+                            <button
+                              type="button"
+                              aria-pressed={hideNoElevation}
+                              onClick={onToggleHideNoElevation}
+                              className={`h-8 px-1.5 rounded-lg border text-[10.5px] font-bold transition-colors ${
+                                hideNoElevation
+                                  ? 'bg-slate-900 border-slate-900 text-[#FEF08A]'
+                                  : 'bg-white border-slate-300 text-slate-700 hover:bg-slate-50'
+                              }`}
+                            >
+                              高さなし非表示
+                            </button>
+                          )}
+                          {onToggleHideObservedPoints && (
+                            <button
+                              type="button"
+                              aria-pressed={hideObservedPoints}
+                              onClick={onToggleHideObservedPoints}
+                              className={`h-8 px-1.5 rounded-lg border text-[10.5px] font-bold transition-colors ${
+                                hideObservedPoints
+                                  ? 'bg-slate-900 border-slate-900 text-[#FEF08A]'
+                                  : 'bg-white border-slate-300 text-slate-700 hover:bg-slate-50'
+                              }`}
+                            >
+                              観測測点非表示
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    )}
+
                     <div className="pt-2 border-t border-slate-100 flex gap-1.5">
                       <button
                         type="button"
@@ -991,15 +1081,17 @@ export const RadialCrossStudio: React.FC<RadialCrossStudioProps> = ({
                     </div>
                     <div className="text-[11px] font-mono tabular-nums text-slate-500">
                       HD {fmtDist(Math.hypot(inspectedPt.x - station.stationX, inspectedPt.y - station.stationY))}m
-                      {kbmState
+                      {kbmState && hasPointElevation(inspectedPt)
                         ? ` · KBM ${inspectedPt.z - kbmState.benchmarkZ >= 0 ? '+' : ''}${fmtHeight(inspectedPt.z - kbmState.benchmarkZ)}`
                         : ''}
                     </div>
                   </div>
                   <div className="flex items-center gap-1.5 shrink-0">
-                    <span className="font-mono text-lg font-bold text-emerald-700 tabular-nums">
-                      Z {fmtHeight(inspectedPt.z)}
-                    </span>
+                    {hasPointElevation(inspectedPt) && (
+                      <span className="font-mono text-lg font-bold text-emerald-700 tabular-nums">
+                        Z {fmtHeight(inspectedPt.z)}
+                      </span>
+                    )}
                     <button
                       type="button"
                       onClick={() => setInspectedPtId(null)}

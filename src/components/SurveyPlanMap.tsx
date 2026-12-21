@@ -13,6 +13,7 @@ import {
   Layers,
   LocateFixed,
   Navigation,
+  Pencil,
   Ruler,
   Trash2,
   Undo2,
@@ -62,6 +63,7 @@ import {
 } from '../types/survey';
 import {calcAzimuthAndDist, formatDMS, normalizeRad} from '../utils/surveyMath';
 import {applyRule, fmtCoord, fmtDist, fmtHeight, getActiveCalc} from '../utils/rounding';
+import {hasPointElevation} from '../utils/pointVisibility';
 import {
   latLonToPlaneRect,
   latLonToTile,
@@ -991,10 +993,54 @@ export const SurveyPlanMap: React.FC<SurveyPlanMapProps> = ({
 
   // GIS PMTiles rendering and feature inspection state
   const [pmtileRev, setPmtileRev] = useState(0);
+  const [editingGisLayerId, setEditingGisLayerId] = useState<string | null>(null);
+  const [editingGisLayerName, setEditingGisLayerName] = useState('');
   const [selectedGisFeat, setSelectedGisFeat] = useState<GisFeatureItem | null>(null);
   const [selectedGisVertexIdx, setSelectedGisVertexIdx] = useState<number | null>(null);
   const [gisPromoteName, setGisPromoteName] = useState('');
   const [gisPromoteZ, setGisPromoteZ] = useState('0.000');
+
+  // Press-and-hold continuous zoom state
+  const zoomHoldDelayRef = useRef<number | null>(null);
+  const zoomHoldRafRef = useRef<number | null>(null);
+  const zoomHoldLastTsRef = useRef<number>(0);
+
+  const stopHoldZoom = () => {
+    if (zoomHoldDelayRef.current !== null) {
+      window.clearTimeout(zoomHoldDelayRef.current);
+      zoomHoldDelayRef.current = null;
+    }
+    if (zoomHoldRafRef.current !== null) {
+      window.cancelAnimationFrame(zoomHoldRafRef.current);
+      zoomHoldRafRef.current = null;
+    }
+  };
+
+  const startHoldZoom = (dir: 'in' | 'out') => {
+    stopHoldZoom();
+    const stepFactor = dir === 'in' ? 1.32 : 1 / 1.32;
+    setPixelsPerMeter((p) => Math.max(0.001, Math.min(120, p * stepFactor)));
+    zoomHoldDelayRef.current = window.setTimeout(() => {
+      zoomHoldDelayRef.current = null;
+      zoomHoldLastTsRef.current = performance.now();
+      const tick = (now: number) => {
+        const dt = Math.min(0.1, Math.max(0, (now - zoomHoldLastTsRef.current) / 1000));
+        zoomHoldLastTsRef.current = now;
+        const rate = dir === 'in' ? Math.pow(2.6, dt) : Math.pow(2.6, -dt);
+        setPixelsPerMeter((p) => Math.max(0.001, Math.min(120, p * rate)));
+        zoomHoldRafRef.current = window.requestAnimationFrame(tick);
+      };
+      zoomHoldRafRef.current = window.requestAnimationFrame(tick);
+    }, 180);
+  };
+
+  useEffect(() => {
+    window.addEventListener('blur', stopHoldZoom);
+    return () => {
+      window.removeEventListener('blur', stopHoldZoom);
+      stopHoldZoom();
+    };
+  }, []);
   const [tapKnownPtDraft, setTapKnownPtDraft] = useState<{
     x: number;
     y: number;
@@ -2401,9 +2447,15 @@ export const SurveyPlanMap: React.FC<SurveyPlanMapProps> = ({
     };
   }, [backgroundTiles, isOnline]);
 
-  const gridStep = useMemo(() => niceGridStep(85 / pixelsPerMeter), [pixelsPerMeter]);
+  const gridStep = useMemo(
+    () => (backgroundMap === 'grid' ? niceGridStep(85 / pixelsPerMeter) : 0),
+    [backgroundMap, pixelsPerMeter]
+  );
 
   const gridLines = useMemo(() => {
+    if (backgroundMap !== 'grid' || gridStep <= 0) {
+      return {xLines: [] as number[], yLines: [] as number[]};
+    }
     const halfDiag = isMapRotated ? Math.hypot(viewWidth, viewHeight) / 2 : 0;
     const effHalfW = isMapRotated ? halfDiag : viewWidth / 2;
     const effHalfH = isMapRotated ? halfDiag : viewHeight / 2;
@@ -2421,7 +2473,7 @@ export const SurveyPlanMap: React.FC<SurveyPlanMapProps> = ({
     const yLines: number[] = [];
     for (let y = yStart; y <= yEnd && yLines.length < 56; y += gridStep) yLines.push(y);
     return {xLines, yLines};
-  }, [center, pixelsPerMeter, gridStep, viewWidth, viewHeight, isMapRotated]);
+  }, [backgroundMap, center, pixelsPerMeter, gridStep, viewWidth, viewHeight, isMapRotated]);
 
   const pointMap = useMemo(() => {
     const map = new Map<string, SurveyPoint>();
@@ -2894,10 +2946,13 @@ export const SurveyPlanMap: React.FC<SurveyPlanMapProps> = ({
 
         const labelText = !showPointLabels
           ? ''
-          : pointLabelMode === 'elevation' && Number.isFinite(pt.z)
-          ? fmtHeight(pt.z)
+          : pointLabelMode === 'elevation'
+          ? hasPointElevation(pt)
+            ? fmtHeight(pt.z)
+            : ''
           : pt.name;
 
+        if (!labelText && !badgeText) continue;
         if (!alwaysShow && items.length >= MAX_LABEL_CANDIDATES) continue;
         items.push({
           id: `pt_${pt.id}`,
@@ -3362,25 +3417,28 @@ export const SurveyPlanMap: React.FC<SurveyPlanMapProps> = ({
           />
         )}
 
-        <g
-          stroke={
-            isPhoto
-              ? 'rgba(255,255,255,0.28)'
-              : backgroundMap === 'grid'
-              ? '#E2E8F0'
-              : 'rgba(148,163,184,0.35)'
-          }
-          strokeWidth="1"
-        >
-          {gridLines.xLines.map((x) => {
-            const {sy} = toScr(x, center.cx);
-            return <line key={`gx_${x}`} x1={-gridPad} y1={sy} x2={viewWidth + gridPad} y2={sy} />;
-          })}
-          {gridLines.yLines.map((y) => {
-            const {sx} = toScr(center.cy, y);
-            return <line key={`gy_${y}`} x1={sx} y1={-gridPad} x2={sx} y2={viewHeight + gridPad} />;
-          })}
-        </g>
+        {backgroundMap === 'grid' &&
+          (gridLines.xLines.length > 0 || gridLines.yLines.length > 0) && (
+            <path
+              d={
+                gridLines.xLines
+                  .map((x) => {
+                    const {sy} = toScr(x, center.cx);
+                    return `M${-gridPad},${sy}H${viewWidth + gridPad}`;
+                  })
+                  .join('') +
+                gridLines.yLines
+                  .map((y) => {
+                    const {sx} = toScr(center.cy, y);
+                    return `M${sx},${-gridPad}V${viewHeight + gridPad}`;
+                  })
+                  .join('')
+              }
+              fill="none"
+              stroke="#E2E8F0"
+              strokeWidth="1"
+            />
+          )}
       </g>
     );
   }, [
@@ -5058,7 +5116,7 @@ export const SurveyPlanMap: React.FC<SurveyPlanMapProps> = ({
                     }`}
                   >
                     <div className="flex flex-wrap items-center justify-between gap-1.5">
-                      <div className="flex items-center gap-1.5 min-w-0">
+                      <div className="flex items-center gap-1.5 min-w-0 flex-1">
                         <span
                           className="w-3 h-3 rounded-full shrink-0 border border-white shadow-2xs"
                           style={{backgroundColor: gl.color}}
@@ -5068,8 +5126,67 @@ export const SurveyPlanMap: React.FC<SurveyPlanMapProps> = ({
                             ? `PMTiles(${gl.pmtilesMeta?.tileType === 'mvt' ? 'MVT' : 'IMG'})`
                             : gl.kind}
                         </span>
-                        <span className="font-extrabold text-slate-900 truncate">{gl.name}</span>
-                        {gl.features.length > 0 && (
+                        {editingGisLayerId === gl.id && onUpdateGisLayer ? (
+                          <form
+                            className="flex items-center gap-1 flex-1 min-w-0"
+                            onSubmit={(e) => {
+                              e.preventDefault();
+                              const nextName = editingGisLayerName.trim();
+                              if (nextName) {
+                                onUpdateGisLayer(gl.id, {name: nextName});
+                              }
+                              setEditingGisLayerId(null);
+                            }}
+                          >
+                            <input
+                              type="text"
+                              value={editingGisLayerName}
+                              onChange={(e) => setEditingGisLayerName(e.target.value)}
+                              onKeyDown={(e) => {
+                                if (e.key === 'Escape') {
+                                  setEditingGisLayerId(null);
+                                }
+                              }}
+                              autoFocus
+                              aria-label="GISレイヤ名"
+                              className="h-6 px-1.5 rounded border border-amber-400 bg-white text-[11px] font-bold text-slate-900 min-w-[90px] flex-1"
+                            />
+                            <button
+                              type="submit"
+                              aria-label="レイヤ名を保存"
+                              className="h-6 w-6 rounded bg-emerald-600 hover:bg-emerald-700 text-white flex items-center justify-center shrink-0"
+                            >
+                              <Check className="w-3 h-3" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setEditingGisLayerId(null)}
+                              aria-label="キャンセル"
+                              className="h-6 w-6 rounded border border-slate-300 bg-white hover:bg-slate-100 text-slate-600 flex items-center justify-center shrink-0"
+                            >
+                              <X className="w-3 h-3" />
+                            </button>
+                          </form>
+                        ) : (
+                          <>
+                            <span className="font-extrabold text-slate-900 truncate">{gl.name}</span>
+                            {onUpdateGisLayer && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setEditingGisLayerId(gl.id);
+                                  setEditingGisLayerName(gl.name);
+                                }}
+                                aria-label={`${gl.name}のレイヤ名を変更`}
+                                title="レイヤ名を変更"
+                                className="h-6 w-6 rounded hover:bg-slate-200 text-slate-500 hover:text-slate-900 flex items-center justify-center shrink-0"
+                              >
+                                <Pencil className="w-3 h-3" />
+                              </button>
+                            )}
+                          </>
+                        )}
+                        {gl.features.length > 0 && editingGisLayerId !== gl.id && (
                           <span className="text-[10px] text-slate-500 font-mono shrink-0">
                             ({gl.features.length}地物)
                           </span>
@@ -7273,21 +7390,65 @@ export const SurveyPlanMap: React.FC<SurveyPlanMapProps> = ({
           </div>
           <button
             type="button"
-            onClick={() => setPixelsPerMeter((p) => Math.min(120, p * 1.4))}
-            aria-label="拡大"
-            title="拡大"
-            className="w-8 h-8 flex items-center justify-center rounded-lg border border-amber-300 bg-white/95 text-slate-900 shadow-md hover:bg-[#FEF9C3] shrink-0"
+            onPointerDown={(e) => {
+              if (e.button !== 0 && e.pointerType === 'mouse') return;
+              e.stopPropagation();
+              try {
+                e.currentTarget.setPointerCapture(e.pointerId);
+              } catch {
+                // ignore
+              }
+              startHoldZoom('in');
+            }}
+            onPointerUp={(e) => {
+              e.stopPropagation();
+              stopHoldZoom();
+            }}
+            onPointerCancel={stopHoldZoom}
+            onPointerLeave={stopHoldZoom}
+            onContextMenu={(e) => e.preventDefault()}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' || e.key === ' ') {
+                e.preventDefault();
+                setPixelsPerMeter((p) => Math.min(120, p * 1.4));
+              }
+            }}
+            aria-label="拡大（長押しで連続拡大）"
+            title="拡大（長押しで連続拡大）"
+            className="w-8 h-8 flex items-center justify-center rounded-lg border border-amber-300 bg-white/95 text-slate-900 shadow-md hover:bg-[#FEF9C3] active:bg-[#FEF08A] touch-none select-none shrink-0"
           >
-            <IconZoomInColor className="w-4 h-4" />
+            <IconZoomInColor className="w-4 h-4 pointer-events-none" />
           </button>
           <button
             type="button"
-            onClick={() => setPixelsPerMeter((p) => Math.max(0.001, p * 0.72))}
-            aria-label="縮小"
-            title="縮小"
-            className="w-8 h-8 flex items-center justify-center rounded-lg border border-amber-300 bg-white/95 text-slate-900 shadow-md hover:bg-[#FEF9C3] shrink-0"
+            onPointerDown={(e) => {
+              if (e.button !== 0 && e.pointerType === 'mouse') return;
+              e.stopPropagation();
+              try {
+                e.currentTarget.setPointerCapture(e.pointerId);
+              } catch {
+                // ignore
+              }
+              startHoldZoom('out');
+            }}
+            onPointerUp={(e) => {
+              e.stopPropagation();
+              stopHoldZoom();
+            }}
+            onPointerCancel={stopHoldZoom}
+            onPointerLeave={stopHoldZoom}
+            onContextMenu={(e) => e.preventDefault()}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' || e.key === ' ') {
+                e.preventDefault();
+                setPixelsPerMeter((p) => Math.max(0.001, p * 0.72));
+              }
+            }}
+            aria-label="縮小（長押しで連続縮小）"
+            title="縮小（長押しで連続縮小）"
+            className="w-8 h-8 flex items-center justify-center rounded-lg border border-amber-300 bg-white/95 text-slate-900 shadow-md hover:bg-[#FEF9C3] active:bg-[#FEF08A] touch-none select-none shrink-0"
           >
-            <IconZoomOutColor className="w-4 h-4" />
+            <IconZoomOutColor className="w-4 h-4 pointer-events-none" />
           </button>
           <button
             type="button"
@@ -7490,7 +7651,9 @@ export const SurveyPlanMap: React.FC<SurveyPlanMapProps> = ({
                   </div>
                   <div className="text-[11px] font-mono text-slate-600 truncate tabular-nums">
                     X {fmtCoord(selectedPt.x)} · Y {fmtCoord(selectedPt.y)}
-                    {showElevation && <> · Z {fmtHeight(selectedPt.z)}</>}
+                    {showElevation && hasPointElevation(selectedPt) && (
+                      <> · Z {fmtHeight(selectedPt.z)}</>
+                    )}
                   </div>
                   {!planeTableOnly && !gisKnownPointMode && selectedPtObs && (
                     <div className="text-[10.5px] font-mono text-amber-900 bg-[#FEF9C3] border border-amber-300 rounded-lg px-2 py-0.5 truncate tabular-nums">

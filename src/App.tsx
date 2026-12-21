@@ -415,6 +415,7 @@ function loadInitialJobs(): SurveyJob[] {
             crossSections: j.crossSections ?? [],
             alignmentRoute: j.alignmentRoute ?? null,
             hiddenPointIds: Array.isArray(j.hiddenPointIds) ? j.hiddenPointIds : [],
+            showHashPoints: Boolean(j.showHashPoints),
           };
         });
         const sampleFlag = 's5_seeded_height_align_sample_v1';
@@ -542,8 +543,8 @@ export default function App() {
 
   const job = jobs.find((j) => j.id === activeJobId) ?? jobs[0];
   const visiblePoints = useMemo(
-    () => getVisiblePoints(job.points, job.hiddenPointIds),
-    [job.points, job.hiddenPointIds]
+    () => getVisiblePoints(job.points, job.hiddenPointIds, Boolean(job.showHashPoints)),
+    [job.points, job.hiddenPointIds, job.showHashPoints]
   );
   const hiddenPointCount = job.points.length - visiblePoints.length;
   const seqMergeForColors = useMemo(
@@ -2307,16 +2308,31 @@ export default function App() {
   );
 
   const handleUpdateHiddenPointIds = useCallback(
-    (nextHiddenIds: string[]) => {
+    (nextHiddenIds: string[], nextShowHashPoints?: boolean) => {
       const validIds = new Set(job.points.map((p) => p.id));
       const cleaned = Array.from(new Set(nextHiddenIds.filter((id) => validIds.has(id))));
       updateActiveJob((prev) => ({
         ...prev,
         hiddenPointIds: cleaned,
+        ...(nextShowHashPoints !== undefined ? {showHashPoints: nextShowHashPoints} : {}),
       }));
       playUiBeep(settings.sound);
     },
     [job.points, settings.sound, updateActiveJob]
+  );
+
+  const handleHideSinglePoint = useCallback(
+    (pointId: string) => {
+      const targetPt = job.points.find((p) => p.id === pointId);
+      if (!targetPt) return;
+      updateActiveJob((prev) => ({
+        ...prev,
+        hiddenPointIds: Array.from(new Set([...(prev.hiddenPointIds ?? []), pointId])),
+      }));
+      playUiBeep(settings.sound);
+      showTopNotice(`「${targetPt.name}」を非表示にしました（表示点から再表示可）`, 'ok', 2200);
+    },
+    [job.points, settings.sound, showTopNotice, updateActiveJob]
   );
 
   const handleOpenMapForVisiblePoints = useCallback(
@@ -5525,7 +5541,8 @@ export default function App() {
             points={visiblePoints}
             allPointsForNaming={job.points}
             totalPointCount={job.points.length}
-            hiddenPointCount={(job.hiddenPointIds ?? []).length}
+            hiddenPointCount={hiddenPointCount}
+            showHashPoints={Boolean(job.showHashPoints)}
             onOpenPointVisibility={() => setPointVisibilityOpen(true)}
             lines={job.lines}
             memos={job.memos}
@@ -5804,6 +5821,9 @@ export default function App() {
             onChangeOnlyUnstaked={(val) =>
               setSettings((prev) => ({...prev, stakeOnlyUnstaked: val}))
             }
+            hiddenPointCount={hiddenPointCount}
+            onHidePoint={handleHideSinglePoint}
+            onOpenPointVisibility={() => setPointVisibilityOpen(true)}
             onShowTopNotice={showTopNotice}
           />
         )}
@@ -6694,6 +6714,9 @@ export default function App() {
             pendingOverlapForCrossSection={Boolean(
               pendingCrossSectionOverlap && setupReturnTab === 'cross_section'
             )}
+            hiddenPointCount={hiddenPointCount}
+            onHidePoint={handleHideSinglePoint}
+            onOpenPointVisibility={() => setPointVisibilityOpen(true)}
             onGoToObserve={
               setupReturnTab === 'fieldbook'
                 ? undefined
@@ -7021,10 +7044,11 @@ export default function App() {
           points={job.points}
           lines={job.lines}
           hiddenPointIds={job.hiddenPointIds ?? []}
+          showHashPoints={Boolean(job.showHashPoints)}
           coordDecimals={settings.coordDecimals}
           onApply={handleUpdateHiddenPointIds}
-          onApplyAndOpenMap={(nextHiddenIds) => {
-            handleUpdateHiddenPointIds(nextHiddenIds);
+          onApplyAndOpenMap={(nextHiddenIds, nextShowHashPoints) => {
+            handleUpdateHiddenPointIds(nextHiddenIds, nextShowHashPoints);
             handleOpenMapForVisiblePoints(undefined, {fromPointVisibility: true});
           }}
           onClose={() => setPointVisibilityOpen(false)}

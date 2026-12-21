@@ -110,6 +110,22 @@ function scheduleToneOnCtx(
   osc.stop(now + durationSec + 0.015);
 }
 
+function isAndroidAudioMuted(): boolean {
+  if (typeof window === 'undefined') return false;
+  try {
+    const bridge = (
+      window as unknown as {
+        AndroidS5Bridge?: {
+          isDeviceAudioMuted?: () => boolean;
+        };
+      }
+    ).AndroidS5Bridge;
+    return Boolean(bridge?.isDeviceAudioMuted?.());
+  } catch {
+    return false;
+  }
+}
+
 function playTone(
   freq: number,
   durationSec: number,
@@ -118,6 +134,7 @@ function playTone(
   beepVolumePct = DEFAULT_BEEP_VOLUME,
   wave: OscillatorType = 'triangle'
 ) {
+  if (isAndroidAudioMuted()) return;
   const vol = clampVolumePct(beepVolumePct, DEFAULT_BEEP_VOLUME);
   if (vol <= 0) return;
   const scaledPeak = Math.min(0.85, Math.max(0.002, gainPeak * (vol / 80) * 3.8));
@@ -488,7 +505,7 @@ export function speakJa(
     isSoundObj ? voiceVolumePct ?? getVoiceVolumePct(genderOrSound) : voiceVolumePct,
     DEFAULT_VOICE_VOLUME
   );
-  if (vol <= 0) {
+  if (isAndroidAudioMuted() || vol <= 0) {
     stopAllSpeech();
     return;
   }

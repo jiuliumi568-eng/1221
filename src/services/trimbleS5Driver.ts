@@ -3829,7 +3829,7 @@ export class TrimbleS5Driver {
       if (this.mode === 'android_ftconnect' && ftTrackingStarted && !this.continuousTrkStreamStale) {
         if (!waitedForInitialStream) {
           waitedForInitialStream = true;
-          const deadline = trkLoopStartAt + 850;
+          const deadline = trkLoopStartAt + 1400;
           while (
             this.continuousTrkActive &&
             myToken === this.continuousTrkToken &&
@@ -3904,8 +3904,8 @@ export class TrimbleS5Driver {
     }
     if (!wasActive) return;
     this.log('TX', 'TRK自動連続測距を停止');
-    if (restoreMode && this.telemetry.edmMode === 'TRK') {
-      this.telemetry.edmMode = savedEdm ?? 'STD';
+    if (restoreMode && this.telemetry.edmMode === 'TRK' && savedEdm) {
+      this.telemetry.edmMode = savedEdm;
       if (savedTrk && (savedTrk !== 'MANUAL' || !this.telemetry.prismLocked)) {
         this.telemetry.trackingMode = savedTrk;
       }

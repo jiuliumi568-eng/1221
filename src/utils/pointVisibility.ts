@@ -89,13 +89,46 @@ export function isSimaImportedPoint(pt: SurveyPoint): boolean {
   return pt.code === 'SIMA読込' || pt.id.startsWith('sim_');
 }
 
+/**
+ * Returns true if a point has a valid non-zero elevation value.
+ * In this app, points imported or recorded without elevation use 0 / non-finite.
+ */
+export function hasPointElevation(pt: {z?: number | null}): boolean {
+  return typeof pt.z === 'number' && Number.isFinite(pt.z) && Math.abs(pt.z) > 1e-9;
+}
+
+/**
+ * Returns true if the point name contains half-width "#" or full-width "＃".
+ */
+export function isHashNamedPoint(pt: Pick<SurveyPoint, 'name'>): boolean {
+  return /[#＃]/.test(pt.name || '');
+}
+
+/**
+ * Returns true if the point represents an observed survey point (measured / cross-section).
+ */
+export function isObservedSurveyPoint(pt: Pick<SurveyPoint, 'id' | 'type'>): boolean {
+  return (
+    pt.type === 'measured' ||
+    pt.type === 'cross_section' ||
+    pt.id.startsWith('rec_xs_pt_') ||
+    pt.id.startsWith('xs_pt_')
+  );
+}
+
 export function getVisiblePoints(
   points: SurveyPoint[],
-  hiddenPointIds?: string[]
+  hiddenPointIds?: string[],
+  showHashPoints = false
 ): SurveyPoint[] {
-  if (!hiddenPointIds || hiddenPointIds.length === 0) return points;
-  const hiddenSet = new Set(hiddenPointIds);
-  return points.filter((p) => !hiddenSet.has(p.id));
+  const hiddenSet =
+    hiddenPointIds && hiddenPointIds.length > 0 ? new Set(hiddenPointIds) : null;
+  if (!hiddenSet && showHashPoints) return points;
+  return points.filter((p) => {
+    if (hiddenSet && hiddenSet.has(p.id)) return false;
+    if (!showHashPoints && isHashNamedPoint(p)) return false;
+    return true;
+  });
 }
 
 export interface PointPrefixGroup {
