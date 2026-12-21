@@ -2419,6 +2419,7 @@ class FtConnectTransport(
 
             var restoreLockMode: Int? = null
             var useJoystickFallback = false
+            var rotateFailStreak = 0
             var altHa = true
             var stepIndex = 0
             isRotating = true
@@ -2440,16 +2441,16 @@ class FtConnectTransport(
                         val iterMaxStepDeg: Double
                         when {
                             maxSpd >= 18.0 -> {
-                                iterStepSec = if (stepIndex == 0) 0.65 else 1.25
-                                iterMaxStepDeg = if (stepIndex == 0) 18.0 else 32.0
+                                iterStepSec = if (stepIndex == 0) 0.70 else 1.40
+                                iterMaxStepDeg = if (stepIndex == 0) 18.0 else 36.0
                             }
                             maxSpd >= 4.5 -> {
-                                iterStepSec = if (stepIndex == 0) 0.60 else 1.15
-                                iterMaxStepDeg = if (stepIndex == 0) 9.0 else 18.0
+                                iterStepSec = if (stepIndex == 0) 0.65 else 1.25
+                                iterMaxStepDeg = if (stepIndex == 0) 10.0 else 20.0
                             }
                             else -> {
-                                iterStepSec = if (stepIndex == 0) 0.50 else 0.95
-                                iterMaxStepDeg = if (stepIndex == 0) 3.0 else 6.0
+                                iterStepSec = if (stepIndex == 0) 0.55 else 1.05
+                                iterMaxStepDeg = if (stepIndex == 0) 3.5 else 7.0
                             }
                         }
                         val iterHaDeg = (haDegPerSec * iterStepSec).coerceIn(-iterMaxStepDeg, iterMaxStepDeg)
@@ -2476,7 +2477,7 @@ class FtConnectTransport(
                             }
                             if (setLockModeRaw(0)) {
                                 restoreLockMode = prevLock
-                                kotlinx.coroutines.delay(50)
+                                kotlinx.coroutines.delay(60)
                                 res = runCatching {
                                     requestRaw(MSG_ROTATE_BY_START, MSG_ROTATE_BY_START_RESPONSE, Bundle().apply {
                                         putDouble("observe_angle_h", dHaRad)
@@ -2494,28 +2495,38 @@ class FtConnectTransport(
                             ) {
                                 break
                             }
+                            rotateFailStreak += 1
+                            // On transient rejection after a successful step, settle briefly and retry once
+                            if (stepIndex > 0 && rotateFailStreak <= 1) {
+                                kotlinx.coroutines.delay(140L)
+                                continue
+                            }
                             emitJsonEvent("ft_log") {
                                 put("message", "IPC DIAGONAL_JOG ROTATE_BY_START(10920) 不可 -> 交互ジョイスティックへ切替")
                             }
                             isRotating = false
                             useJoystickFallback = true
+                            kotlinx.coroutines.delay(80L)
                             continue
                         }
 
+                        rotateFailStreak = 0
                         stepIndex += 1
                         val elapsedMs = System.currentTimeMillis() - t0
                         if (elapsedMs < 120L) {
+                            // If response returned immediately as ACK, wait full estimated turn time + buffer
+                            // so the next ROTATE_BY_START does not collide with an in-flight servo move.
                             val estMoveMs =
-                                ((maxOf(kotlin.math.abs(iterHaDeg), kotlin.math.abs(iterVaDeg)) / maxSpd) * 850.0)
+                                (((maxOf(kotlin.math.abs(iterHaDeg), kotlin.math.abs(iterVaDeg)) / maxSpd) * 1050.0) + 90.0)
                                     .toLong()
-                                    .coerceIn(280L, 1100L)
-                            val targetWaitUntil = System.currentTimeMillis() + (estMoveMs - elapsedMs).coerceAtLeast(180L)
+                                    .coerceIn(320L, 1450L)
+                            val targetWaitUntil = System.currentTimeMillis() + (estMoveMs - elapsedMs).coerceAtLeast(220L)
                             while (System.currentTimeMillis() < targetWaitUntil &&
                                 isConnected &&
                                 joystickStopEpoch.get() == stopEpochAtEntry &&
                                 joystickStartEpoch.get() == myStartEpoch
                             ) {
-                                kotlinx.coroutines.delay(50L)
+                                kotlinx.coroutines.delay(45L)
                             }
                         }
                     } else {
@@ -2524,19 +2535,43 @@ class FtConnectTransport(
                         isJoystickActive = true
                         activeJoystickDir = dir
                         activeJoystickSpeed = clampedSpeed
-                        runCatching {
+                        var startRes = runCatching {
                             requestRaw(MSG_JOYSTICK_TURN_START, MSG_JOYSTICK_TURN_START_RESPONSE, Bundle().apply {
                                 putInt("joystick_turn_direction", dir)
                                 putInt("joystick_turn_speed", clampedSpeed)
                             }, 2000)
-                        }
-                        val burstEndAt = System.currentTimeMillis() + fallbackBurstMs
-                        while (System.currentTimeMillis() < burstEndAt &&
-                            isConnected &&
+                        }.getOrNull()
+                        var startOk = startRes != null && (
+                            if (startRes.containsKey("joystick_turn_start_result")) {
+                                startRes.getBoolean("joystick_turn_start_result", false)
+                            } else if (startRes.containsKey("result")) {
+                                startRes.getBoolean("result", false)
+                            } else {
+                                startRes.getString("error_message").isNullOrEmpty()
+                            }
+                        )
+                        if (!startOk && isConnected &&
                             joystickStopEpoch.get() == stopEpochAtEntry &&
                             joystickStartEpoch.get() == myStartEpoch
                         ) {
-                            kotlinx.coroutines.delay(60L)
+                            kotlinx.coroutines.delay(120L)
+                            startRes = runCatching {
+                                requestRaw(MSG_JOYSTICK_TURN_START, MSG_JOYSTICK_TURN_START_RESPONSE, Bundle().apply {
+                                    putInt("joystick_turn_direction", dir)
+                                    putInt("joystick_turn_speed", clampedSpeed)
+                                }, 2000)
+                            }.getOrNull()
+                            startOk = startRes != null && startRes.getString("error_message").isNullOrEmpty()
+                        }
+                        if (startOk) {
+                            val burstEndAt = System.currentTimeMillis() + fallbackBurstMs
+                            while (System.currentTimeMillis() < burstEndAt &&
+                                isConnected &&
+                                joystickStopEpoch.get() == stopEpochAtEntry &&
+                                joystickStartEpoch.get() == myStartEpoch
+                            ) {
+                                kotlinx.coroutines.delay(50L)
+                            }
                         }
                         isJoystickActive = false
                         activeJoystickDir = Int.MIN_VALUE
@@ -2545,7 +2580,15 @@ class FtConnectTransport(
                             requestRaw(MSG_JOYSTICK_TURN_STOP, MSG_JOYSTICK_TURN_STOP_RESPONSE, null, 700)
                         }
                         lastJoystickStopAtMs = System.currentTimeMillis()
-                        kotlinx.coroutines.delay(15L)
+                        // Allow FTConnect servo controller enough settle time before switching axis
+                        val gapEndAt = System.currentTimeMillis() + 130L
+                        while (System.currentTimeMillis() < gapEndAt &&
+                            isConnected &&
+                            joystickStopEpoch.get() == stopEpochAtEntry &&
+                            joystickStartEpoch.get() == myStartEpoch
+                        ) {
+                            kotlinx.coroutines.delay(30L)
+                        }
                     }
                 }
             } finally {

@@ -415,6 +415,9 @@ function loadInitialJobs(): SurveyJob[] {
             crossSections: j.crossSections ?? [],
             alignmentRoute: j.alignmentRoute ?? null,
             hiddenPointIds: Array.isArray(j.hiddenPointIds) ? j.hiddenPointIds : [],
+            stakeoutHiddenPointIds: Array.isArray(j.stakeoutHiddenPointIds)
+              ? j.stakeoutHiddenPointIds
+              : [],
             showHashPoints: Boolean(j.showHashPoints),
           };
         });
@@ -652,15 +655,23 @@ export default function App() {
       }
       return false;
     };
-    const nonHiddenAll = getVisiblePoints(job.points, [], Boolean(job.showHashPoints));
     return {
       points: visiblePoints.filter((p) => !isCrossPt(p)),
-      allPoints: nonHiddenAll.filter((p) => !isCrossPt(p)),
       observations: job.observations.filter((o) => !excludedObsIds.has(o.id)),
     };
-  }, [visiblePoints, job.points, job.showHashPoints, job.crossSections, job.observations, crossSectionSamples]);
-  const stakeoutPoints = nonCrossData.points;
-  const stakeoutListPoints = nonCrossData.allPoints;
+  }, [visiblePoints, job.points, job.crossSections, job.observations, crossSectionSamples]);
+  const stakeoutHiddenPointIds = job.stakeoutHiddenPointIds ?? [];
+  const stakeoutHiddenIdSet = useMemo(
+    () => new Set(stakeoutHiddenPointIds),
+    [stakeoutHiddenPointIds]
+  );
+  // Data Management hidden points are excluded from all measurement features including Stakeout.
+  // Stakeout-hidden points stay in Stakeout lists (grayed out & unselectable) and are hidden only in Stakeout.
+  const stakeoutListPoints = nonCrossData.points;
+  const stakeoutPoints = useMemo(
+    () => nonCrossData.points.filter((p) => !stakeoutHiddenIdSet.has(p.id)),
+    [nonCrossData.points, stakeoutHiddenIdSet]
+  );
   const [pendingCrossSectionOverlap, setPendingCrossSectionOverlap] = useState<{
     stationSessionId?: string;
     stationName: string;
@@ -1617,7 +1628,7 @@ export default function App() {
       const prismCaughtRaw = Boolean(!prev.prismLocked && lockedNow && t.s5Verified);
       const longEnoughUnlock =
         prismUnlockedAtRef.current === 0 || now - prismUnlockedAtRef.current >= 2500;
-      const prismCaught = prismCaughtRaw && !isStakeTrkContinuousRef.current && longEnoughUnlock;
+      const prismCaught = prismCaughtRaw && longEnoughUnlock;
       if (prismCaught) {
         triggerPrismLockFeedback(curSound, 'プリズムをキャッチしました');
         showConnectionBanner('success', 'プリズムをキャッチしました！', '自動追尾ロック中');
@@ -2348,6 +2359,42 @@ export default function App() {
       }));
       playUiBeep(settings.sound);
       showTopNotice(`「${targetPt.name}」を再表示しました`, 'ok', 1800);
+    },
+    [job.points, settings.sound, showTopNotice, updateActiveJob]
+  );
+
+  const handleHideStakeoutPoint = useCallback(
+    (pointId: string) => {
+      const targetPt = job.points.find((p) => p.id === pointId);
+      if (!targetPt) return;
+      updateActiveJob((prev) => ({
+        ...prev,
+        stakeoutHiddenPointIds: Array.from(
+          new Set([...(prev.stakeoutHiddenPointIds ?? []), pointId])
+        ),
+      }));
+      playUiBeep(settings.sound);
+      showTopNotice(
+        `「${targetPt.name}」を測設で非表示にしました（測設の一覧でグレー表示・測設の平面で非表示）`,
+        'ok',
+        2200
+      );
+    },
+    [job.points, settings.sound, showTopNotice, updateActiveJob]
+  );
+
+  const handleUnhideStakeoutPoint = useCallback(
+    (pointId: string) => {
+      const targetPt = job.points.find((p) => p.id === pointId);
+      if (!targetPt) return;
+      updateActiveJob((prev) => ({
+        ...prev,
+        stakeoutHiddenPointIds: (prev.stakeoutHiddenPointIds ?? []).filter(
+          (hid) => hid !== pointId
+        ),
+      }));
+      playUiBeep(settings.sound);
+      showTopNotice(`「${targetPt.name}」を測設で再表示しました`, 'ok', 1800);
     },
     [job.points, settings.sound, showTopNotice, updateActiveJob]
   );
@@ -5473,6 +5520,9 @@ export default function App() {
                 points: prev.points.filter((p) => p.id !== id),
                 observations: prev.observations.filter((o) => o.pointId !== id),
                 hiddenPointIds: (prev.hiddenPointIds ?? []).filter((hid) => hid !== id),
+                stakeoutHiddenPointIds: (prev.stakeoutHiddenPointIds ?? []).filter(
+                  (hid) => hid !== id
+                ),
               }))
             }
             onDeleteObservation={(obsId) =>
@@ -5637,6 +5687,9 @@ export default function App() {
                 points: prev.points.filter((p) => p.id !== id),
                 observations: prev.observations.filter((o) => o.pointId !== id),
                 hiddenPointIds: (prev.hiddenPointIds ?? []).filter((hid) => hid !== id),
+                stakeoutHiddenPointIds: (prev.stakeoutHiddenPointIds ?? []).filter(
+                  (hid) => hid !== id
+                ),
               }))
             }
             onDeleteObservation={(obsId) =>
@@ -5839,10 +5892,10 @@ export default function App() {
               setSettings((prev) => ({...prev, stakeOnlyUnstaked: val}))
             }
             listPoints={stakeoutListPoints}
-            hiddenPointIds={job.hiddenPointIds ?? []}
+            hiddenPointIds={stakeoutHiddenPointIds}
             hiddenPointCount={hiddenPointCount}
-            onHidePoint={handleHideSinglePoint}
-            onUnhidePoint={handleUnhideSinglePoint}
+            onHidePoint={handleHideStakeoutPoint}
+            onUnhidePoint={handleUnhideStakeoutPoint}
             onOpenPointVisibility={() => setPointVisibilityOpen(true)}
             onShowTopNotice={showTopNotice}
           />
@@ -5986,6 +6039,9 @@ export default function App() {
                 ...prev,
                 points: prev.points.filter((p) => p.id !== id),
                 hiddenPointIds: (prev.hiddenPointIds ?? []).filter((hid) => hid !== id),
+                stakeoutHiddenPointIds: (prev.stakeoutHiddenPointIds ?? []).filter(
+                  (hid) => hid !== id
+                ),
               }))
             }
             onBulkDeletePoints={(ids) => {
@@ -5994,6 +6050,9 @@ export default function App() {
                 ...prev,
                 points: prev.points.filter((p) => !idSet.has(p.id)),
                 hiddenPointIds: (prev.hiddenPointIds ?? []).filter((hid) => !idSet.has(hid)),
+                stakeoutHiddenPointIds: (prev.stakeoutHiddenPointIds ?? []).filter(
+                  (hid) => !idSet.has(hid)
+                ),
               }));
               playUiBeep(settings.sound);
             }}
@@ -6076,6 +6135,9 @@ export default function App() {
                 points: replaceExisting ? importedPts : [...prev.points, ...importedPts],
                 lines: replaceExisting ? importedLines : [...prev.lines, ...importedLines],
                 hiddenPointIds: replaceExisting ? [] : (prev.hiddenPointIds ?? []),
+                stakeoutHiddenPointIds: replaceExisting
+                  ? []
+                  : (prev.stakeoutHiddenPointIds ?? []),
                 observations:
                   importedObs && importedObs.length > 0
                     ? replaceExisting
@@ -6120,6 +6182,7 @@ export default function App() {
                 crossSections: restoredJob.crossSections ?? [],
                 alignmentRoute: restoredJob.alignmentRoute ?? null,
                 hiddenPointIds: restoredJob.hiddenPointIds ?? [],
+                stakeoutHiddenPointIds: restoredJob.stakeoutHiddenPointIds ?? [],
               };
               setJobs((prev) => [copy, ...prev]);
               setActiveJobId(uid);
@@ -6296,6 +6359,9 @@ export default function App() {
                 points: replaceExisting ? importedPts : [...prev.points, ...importedPts],
                 lines: replaceExisting ? importedLines : [...prev.lines, ...importedLines],
                 hiddenPointIds: replaceExisting ? [] : (prev.hiddenPointIds ?? []),
+                stakeoutHiddenPointIds: replaceExisting
+                  ? []
+                  : (prev.stakeoutHiddenPointIds ?? []),
                 observations:
                   importedObs && importedObs.length > 0
                     ? replaceExisting
@@ -6349,6 +6415,7 @@ export default function App() {
                 crossSections: restoredJob.crossSections ?? [],
                 alignmentRoute: restoredJob.alignmentRoute ?? null,
                 hiddenPointIds: restoredJob.hiddenPointIds ?? [],
+                stakeoutHiddenPointIds: restoredJob.stakeoutHiddenPointIds ?? [],
               };
               setJobs((prev) => [copy, ...prev]);
               setActiveJobId(uid);

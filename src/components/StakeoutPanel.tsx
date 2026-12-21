@@ -698,14 +698,15 @@ export const StakeoutPanel: React.FC<StakeoutPanelProps> = ({
       (!activeStakeShot || (telemetry.sdSeq ?? 0) > activeStakeShot.sdSeq)
     : !activeStakeShot && hasLiveSdForTarget;
 
-  // After single 観測, freeze HA/VA/SD at the observed shot; track live TS during 連続 or before first shot.
-  const effectiveHaRad = isContinuous
-    ? telemetry.haRad
-    : useLiveSdValues
-    ? telemetry.haRad
-    : activeStakeShot
-    ? activeStakeShot.haRad
-    : telemetry.haRad;
+  const isPrismCaught = Boolean(
+    telemetry.prismLocked &&
+      telemetry.edmMode !== 'DR' &&
+      telemetry.trackingMode !== 'MANUAL'
+  );
+  // After single 観測, freeze VA/SD at the observed shot, while HA (Left/Right) tracks
+  // live TS orientation during 連続, before first shot, or whenever the prism is caught.
+  const trackLiveHa = isContinuous || useLiveSdValues || isPrismCaught;
+  const effectiveHaRad = trackLiveHa || !activeStakeShot ? telemetry.haRad : activeStakeShot.haRad;
   const effectiveVaRad = useLiveSdValues
     ? telemetry.vaRad
     : activeStakeShot
@@ -721,7 +722,9 @@ export const StakeoutPanel: React.FC<StakeoutPanelProps> = ({
     : activeStakeShot
     ? activeStakeShot.ppm
     : telemetry.ppm;
-  const effectiveFace = useLiveSdValues
+  const effectiveFace = trackLiveHa
+    ? telemetry.face
+    : useLiveSdValues
     ? telemetry.face
     : activeStakeShot
     ? activeStakeShot.face
@@ -2780,15 +2783,31 @@ export const StakeoutPanel: React.FC<StakeoutPanelProps> = ({
       )}
       </div>
 
-      {viewTab !== 'map' && isContinuous && (
-        <div className="bg-[#FEF9C3] border-t border-[#EAB308] px-3 py-1 flex items-center justify-between text-[11px] font-bold text-amber-950 shrink-0">
+      {viewTab !== 'map' && (isContinuous || isPrismCaught) && (
+        <div
+          className={`border-t px-3 py-1 flex items-center justify-between text-[11px] font-bold shrink-0 ${
+            isContinuous
+              ? 'bg-[#FEF9C3] border-[#EAB308] text-amber-950'
+              : 'bg-emerald-50 border-emerald-400 text-emerald-950'
+          }`}
+        >
           <div className="flex items-center gap-1.5 min-w-0">
-            <span className="w-2 h-2 rounded-full bg-red-600 animate-pulse shrink-0" />
+            <span
+              className={`w-2 h-2 rounded-full shrink-0 ${
+                isContinuous ? 'bg-red-600 animate-pulse' : 'bg-emerald-600'
+              }`}
+            />
             <span className="truncate">
-              TRK連続測距中 ({selectedPrism.kind === 'nonprism' || selectedPrism.isNonPrism ? 'ノンプリ' : telemetry.trackingMode === 'AUTOLOCK' ? '自動追尾' : 'プリズム'})
+              {isContinuous
+                ? `TRK連続測距中 (${selectedPrism.kind === 'nonprism' || selectedPrism.isNonPrism ? 'ノンプリ' : isPrismCaught ? 'プリズム捕捉中' : telemetry.trackingMode === 'AUTOLOCK' ? '自動追尾' : 'プリズム'})`
+                : 'プリズム捕捉中（向きに応じて左右を自動更新）'}
             </span>
           </div>
-          <span className="font-mono text-[10.5px] tabular-nums text-[#92400E] shrink-0">
+          <span
+            className={`font-mono text-[10.5px] tabular-nums shrink-0 ${
+              isContinuous ? 'text-[#92400E]' : 'text-emerald-800'
+            }`}
+          >
             {hasValidSd
               ? `SD ${fmtDist(effectiveSd)}m · 残 ${radialMm}mm`
               : `未測距 · 角差 ${formatDMS(Math.abs(guidance.dHaRad))}`}
@@ -2857,13 +2876,8 @@ export const StakeoutPanel: React.FC<StakeoutPanelProps> = ({
                 const meas = await onMeasureSingle();
                 if (continuousActiveRef.current) return;
                 if (recordStakeSnapshot(meas, true)) {
-                  if (
-                    meas.edmMode !== 'DR' &&
-                    meas.edmMode !== 'TRK' &&
-                    (meas.trackingMode !== 'MANUAL' || meas.prismLocked)
-                  ) {
-                    void onReleaseTracking?.({silent: true});
-                  }
+                  // Keep prism lock/autolock active after single-shot observation so
+                  // L/R guidance tracks the caught prism orientation live.
                 } else {
                   const err = meas.lastMeasureError || '有効な距離を取得できませんでした';
                   if (err.includes('停止')) {

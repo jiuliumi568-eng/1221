@@ -848,6 +848,7 @@ export const FieldPocketHardwareBar: React.FC<FieldPocketHardwareBarProps> = ({
   });
   const [activeJogStage, setActiveJogStage] = useState<'fine' | 'standard' | 'high' | null>(null);
   const [activeWedgeKey, setActiveWedgeKey] = useState<string | null>(null);
+  const activeWedgeKeyRef = useRef<string | null>(null);
   const holdRef = useRef<{startedAt: number} | null>(null);
   const activePointerIdRef = useRef<number | null>(null);
   const endWedgeHoldRef = useRef<(pointerId?: number) => void>(() => {});
@@ -1188,6 +1189,7 @@ export const FieldPocketHardwareBar: React.FC<FieldPocketHardwareBarProps> = ({
       activePointerIdRef.current = pointerId;
     }
     setActiveJogStage(stage);
+    activeWedgeKeyRef.current = wedgeKey;
     setActiveWedgeKey(wedgeKey);
     const effHaRate = slewPerspective === 'mirror' ? -haRate : haRate;
     const effFallbackHa = slewPerspective === 'mirror' ? -fallbackStepHa : fallbackStepHa;
@@ -1214,8 +1216,9 @@ export const FieldPocketHardwareBar: React.FC<FieldPocketHardwareBarProps> = ({
     ) {
       return;
     }
-    const wasDiagonal = activeWedgeKey?.startsWith('diag-') ?? false;
+    const wasDiagonal = (activeWedgeKeyRef.current ?? activeWedgeKey)?.startsWith('diag-') ?? false;
     activePointerIdRef.current = null;
+    activeWedgeKeyRef.current = null;
     setActiveJogStage(null);
     setActiveWedgeKey(null);
     if (!holdRef.current) return;

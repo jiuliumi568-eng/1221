@@ -533,6 +533,8 @@ export class TrimbleS5Driver {
   private continuousTrkShotCallback: ((t: S5Telemetry) => void) | null = null;
   private continuousTrkLastStreamSdAt = 0;
   private continuousTrkLastStreamSd = Number.NaN;
+  private continuousTrkLastStreamHa = Number.NaN;
+  private continuousTrkLastStreamVa = Number.NaN;
   private continuousTrkLastStreamChangedAt = 0;
   private continuousTrkStreamStale = false;
   private continuousTrkForceDirectObserve = false;
@@ -1693,13 +1695,25 @@ export class TrimbleS5Driver {
           const sdChanged =
             !Number.isFinite(this.continuousTrkLastStreamSd) ||
             Math.abs(ev.sd - this.continuousTrkLastStreamSd) > 0.0005;
+          const angleChanged =
+            (Number.isFinite(this.continuousTrkLastStreamHa) &&
+              Math.abs(signedAngleDiffRad(this.telemetry.haRad, this.continuousTrkLastStreamHa)) >
+                degToRad(0.05)) ||
+            (Number.isFinite(this.continuousTrkLastStreamVa) &&
+              Math.abs(signedAngleDiffRad(this.telemetry.vaRad, this.continuousTrkLastStreamVa)) >
+                degToRad(0.05));
           this.continuousTrkLastStreamSd = ev.sd;
           this.continuousTrkLastStreamSdAt = nowMs;
           if (sdChanged) {
             this.continuousTrkLastStreamChangedAt = nowMs;
+            this.continuousTrkLastStreamHa = this.telemetry.haRad;
+            this.continuousTrkLastStreamVa = this.telemetry.vaRad;
             this.continuousTrkStreamStale = false;
+          } else if (!Number.isFinite(this.continuousTrkLastStreamHa)) {
+            this.continuousTrkLastStreamHa = this.telemetry.haRad;
+            this.continuousTrkLastStreamVa = this.telemetry.vaRad;
           }
-          if (!this.continuousTrkStreamStale || sdChanged) {
+          if (!this.continuousTrkStreamStale || sdChanged || angleChanged) {
             this.telemetry.sd = ev.sd;
             this.bumpSdSeq();
             this.telemetry.hd = Math.abs(this.telemetry.sd * Math.sin(this.telemetry.vaRad));
@@ -3760,6 +3774,8 @@ export class TrimbleS5Driver {
     this.continuousTrkShotCallback = onShot ?? null;
     this.continuousTrkLastStreamSdAt = 0;
     this.continuousTrkLastStreamSd = Number.NaN;
+    this.continuousTrkLastStreamHa = Number.NaN;
+    this.continuousTrkLastStreamVa = Number.NaN;
     this.continuousTrkLastStreamChangedAt = 0;
     this.continuousTrkStreamStale = false;
     this.continuousTrkForceDirectObserve = false;
@@ -3824,8 +3840,9 @@ export class TrimbleS5Driver {
         await new Promise((r) => setTimeout(r, 180));
         continue;
       }
-      // If FTConnect MSG_TRACKING_START(10550) is genuinely streaming fresh SD, keep it running;
-      // if 10556 is silent OR stale for >=350ms / unchanged for >=900ms, fire direct OBSERVE_VHSD(10500).
+      // Keep FTConnect MSG_TRACKING_START(10550) running while 10556 packets arrive freshly;
+      // do NOT kill 10550 merely because the prism paused still. Only fall back to direct
+      // OBSERVE_VHSD(10500) if 10556 goes silent >=1800ms OR angle moved >0.3° while SD froze >=1500ms.
       if (this.mode === 'android_ftconnect' && ftTrackingStarted && !this.continuousTrkStreamStale) {
         if (!waitedForInitialStream) {
           waitedForInitialStream = true;
@@ -3846,19 +3863,25 @@ export class TrimbleS5Driver {
         }
         if (!this.continuousTrkStreamStale) {
           const now = Date.now();
-          if (
-            this.continuousTrkLastStreamSdAt >= trkLoopStartAt &&
-            now - this.continuousTrkLastStreamSdAt < 350 &&
+          const streamSilent =
+            this.continuousTrkLastStreamSdAt < trkLoopStartAt ||
+            now - this.continuousTrkLastStreamSdAt >= 1800;
+          const angleMovedSinceSdChange =
+            (Number.isFinite(this.continuousTrkLastStreamHa) &&
+              Math.abs(signedAngleDiffRad(this.telemetry.haRad, this.continuousTrkLastStreamHa)) >
+                degToRad(0.3)) ||
+            (Number.isFinite(this.continuousTrkLastStreamVa) &&
+              Math.abs(signedAngleDiffRad(this.telemetry.vaRad, this.continuousTrkLastStreamVa)) >
+                degToRad(0.3));
+          const sdFrozenWhileMoving =
+            angleMovedSinceSdChange &&
             this.continuousTrkLastStreamChangedAt >= trkLoopStartAt &&
-            now - this.continuousTrkLastStreamChangedAt < 900
-          ) {
+            now - this.continuousTrkLastStreamChangedAt >= 1500;
+          if (!streamSilent && !sdFrozenWhileMoving) {
             await new Promise((r) => setTimeout(r, 120));
             continue;
           }
-          this.continuousTrkForceDirectObserve =
-            this.continuousTrkLastStreamSdAt < trkLoopStartAt ||
-            now - this.continuousTrkLastStreamSdAt >= 350 ||
-            now - this.continuousTrkLastStreamChangedAt >= 900;
+          this.continuousTrkForceDirectObserve = true;
         } else {
           this.continuousTrkForceDirectObserve = true;
         }
@@ -3867,21 +3890,21 @@ export class TrimbleS5Driver {
       }
 
       const prevStreamSd = this.continuousTrkLastStreamSd;
-      const prevStreamChangedAt = this.continuousTrkLastStreamChangedAt;
+      const prevStreamSdAt = this.continuousTrkLastStreamSdAt;
       const shot = await this.measureSingle();
       if (!this.continuousTrkActive || myToken !== this.continuousTrkToken) break;
       if (
         this.continuousTrkForceDirectObserve &&
         shot.sd > 0.001 &&
         !shot.lastMeasureError &&
-        ((Number.isFinite(prevStreamSd) && Math.abs(shot.sd - prevStreamSd) > 0.0005) ||
-          prevStreamChangedAt < trkLoopStartAt ||
-          Date.now() - prevStreamChangedAt >= 900)
+        (prevStreamSdAt < trkLoopStartAt ||
+          Date.now() - prevStreamSdAt >= 1800 ||
+          (Number.isFinite(prevStreamSd) && Math.abs(shot.sd - prevStreamSd) > 0.003))
       ) {
         this.continuousTrkStreamStale = true;
       }
       onShot?.(shot);
-      const pauseMs = this.mode === 'simulator' ? 240 : 150;
+      const pauseMs = this.mode === 'simulator' ? 240 : shot.lastMeasureError ? 250 : 150;
       await new Promise((r) => setTimeout(r, pauseMs));
     }
   }
@@ -4030,13 +4053,14 @@ export class TrimbleS5Driver {
         }
         // Compatibility fallback for older APK bridge without ftConnectDiagonalJog:
         // prefer simultaneous ftConnectTurnBy (10920), else stop-between-axes alternating joystick.
-        const stepSec = speedTier === 3 ? 0.85 : speedTier === 2 ? 0.70 : 0.45;
-        const maxStepDeg = speedTier === 3 ? 28 : speedTier === 2 ? 14 : 4;
+        const stepSec = speedTier === 3 ? 1.0 : speedTier === 2 ? 0.85 : 0.55;
+        const maxStepDeg = speedTier === 3 ? 32 : speedTier === 2 ? 16 : 5;
         const stepHaDeg = Math.max(-maxStepDeg, Math.min(maxStepDeg, clampedHaDegPerSec * stepSec));
         const stepVaDeg = Math.max(-maxStepDeg, Math.min(maxStepDeg, effVaDegPerSec * stepSec));
         let useAltFallback = !bridge?.ftConnectTurnBy;
+        let turnByFailCount = 0;
         let sendHaNext = true;
-        const burstMs = speedTier === 3 ? 580 : speedTier === 2 ? 480 : 280;
+        const burstMs = speedTier === 3 ? 580 : speedTier === 2 ? 480 : 300;
         while (myHoldSeq === this.jogHoldSeq && this.jogHoldWanted && this.ftConnectConnected) {
           if (!useAltFallback && bridge?.ftConnectTurnBy) {
             try {
@@ -4046,11 +4070,22 @@ export class TrimbleS5Driver {
                 8000
               );
               if (res.ok === false) {
-                useAltFallback = true;
+                turnByFailCount += 1;
+                if (turnByFailCount >= 2) {
+                  useAltFallback = true;
+                } else {
+                  await new Promise((r) => setTimeout(r, 120));
+                }
                 continue;
               }
+              turnByFailCount = 0;
             } catch {
-              useAltFallback = true;
+              turnByFailCount += 1;
+              if (turnByFailCount >= 2) {
+                useAltFallback = true;
+              } else {
+                await new Promise((r) => setTimeout(r, 120));
+              }
               continue;
             }
           } else {
@@ -4058,8 +4093,10 @@ export class TrimbleS5Driver {
             sendHaNext = !sendHaNext;
             bridge?.ftConnectJoystick?.(nextCode, speedVal);
             await new Promise((r) => setTimeout(r, burstMs));
+            if (myHoldSeq !== this.jogHoldSeq || !this.jogHoldWanted) break;
             bridge?.ftConnectStop?.();
-            await new Promise((r) => setTimeout(r, 40));
+            // Wait long enough for Android's async stopJoystick() to complete before starting the next axis
+            await new Promise((r) => setTimeout(r, 240));
           }
         }
         if (myHoldSeq === this.jogHoldSeq) {
